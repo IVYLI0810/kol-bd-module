@@ -211,6 +211,42 @@ div[data-testid="stTabs"] button[role="tab"] {font-size: 13px; font-weight: 600;
     color: #86868b;}
 div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] {color: #c2507a;}
 .stToast {border-radius: 12px !important;}
+
+/* ---------- 日程 Timeline（竖式里程碑，详情页右栏） ---------- */
+.ytl-wrap {background: #fff; border: 1px solid #f1e4e8; border-radius: 14px;
+    padding: 14px 16px 6px 16px; box-shadow: 0 1px 2px rgba(29,29,31,.03);
+    margin: 4px 0 16px 0;}
+.ytl-hd {font-size: 13px; font-weight: 700; color: #1d1d1f; margin-bottom: 10px;
+    display: flex; align-items: baseline; gap: 8px;}
+.ytl-hd .cnt {font-size: 11.5px; font-weight: 600; color: #86868b;}
+.ytl {position: relative; padding-left: 22px;}
+.ytl::before {content: ""; position: absolute; left: 7px; top: 8px; bottom: 14px;
+    width: 2px; background: #f0e4e8; border-radius: 2px;}
+.ytl-item {position: relative; padding-bottom: 14px;}
+.ytl-item:last-child {padding-bottom: 6px;}
+.ytl-dot {position: absolute; left: -22px; top: 3px; width: 16px; height: 16px;
+    border-radius: 50%; background: #fff; border: 2px solid #e3d4da;
+    box-sizing: border-box;}
+.ytl-done .ytl-dot {background: #3fbf7f; border-color: #3fbf7f;}
+.ytl-done .ytl-dot::after {content: "✓"; position: absolute; left: 1px; top: -3px;
+    font-size: 10px; font-weight: 800; color: #fff;}
+.ytl-soon .ytl-dot {border-color: #e8a33d; background: #fdf4e0;}
+.ytl-over .ytl-dot {border-color: #d9534f; background: #fdecec;}
+.ytl-over .ytl-dot::after {content: "!"; position: absolute; left: 4px; top: -3px;
+    font-size: 11px; font-weight: 800; color: #c0392b;}
+.ytl-lb {font-size: 13px; font-weight: 600; color: #1d1d1f; line-height: 1.4;}
+.ytl-done .ytl-lb {color: #86868b; text-decoration: line-through;}
+.ytl-note {font-size: 11.5px; font-weight: 500; color: #a08d95; margin-left: 4px;}
+.ytl-mt {font-size: 11.5px; font-weight: 600; color: #86868b; margin-top: 2px;
+    font-variant-numeric: tabular-nums;}
+.ytl-over .ytl-mt {color: #c0392b;}
+.ytl-soon .ytl-mt {color: #b26a09;}
+.ytl-tag {display: inline-block; padding: 1px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 700; margin-left: 6px; vertical-align: 1px;}
+.ytl-tag.over {background: #fdecec; color: #c0392b;}
+.ytl-tag.soon {background: #fdf4e0; color: #b26a09;}
+.ytl-tag.done {background: #e5f6ec; color: #1a7f4b;}
+.ytl-empty {font-size: 12.5px; font-weight: 500; color: #a89aa1; padding: 6px 0 12px 0;}
 </style>
 """
 
@@ -252,6 +288,38 @@ def stats_row(items: list, narrow=False) -> str:
         html += (f'<div class="ystat {cls}"><div class="n">{n}</div>'
                  f'<div class="l">{label}</div></div>')
     return html + "</div>"
+
+
+def timeline_card(items: list, title: str = "🗓 日程 Timeline",
+                  count: str = "") -> str:
+    """竖式日程卡（详情页右栏）。
+    items: [{'label': str, 'note': str, 'meta': str, 'state': str}]
+      state ∈ {"done", "over", "soon", ""}；label/meta/note 需已转义。
+    空列表时给一句占位提示，避免出现"右边一大片白"。"""
+    head = f'<div class="ytl-hd">{title}'
+    if count:
+        head += f'<span class="cnt">{count}</span>'
+    head += "</div>"
+    if not items:
+        return (f'<div class="ytl-wrap">{head}<div class="ytl-empty">'
+                '未安排日程 · 일정이 비어 있습니다 — 点下方「编辑日程」添加节点</div></div>')
+    tag = {"over": '<span class="ytl-tag over">逾期</span>',
+           "soon": '<span class="ytl-tag soon">临近</span>',
+           "done": '<span class="ytl-tag done">완료</span>'}
+    body = ""
+    for it in items:
+        st_cls = (it.get("state") or "").strip()
+        body += ('<div class="ytl-item'
+                 + (f" ytl-{st_cls}" if st_cls else "")
+                 + '" style="position:relative">')
+        body += '<div class="ytl-dot"></div><div class="ytl-lb">' + it.get("label", "")
+        if it.get("note"):
+            body += f'<span class="ytl-note">{it["note"]}</span>'
+        body += tag.get(st_cls, "") + "</div>"
+        if it.get("meta"):
+            body += f'<div class="ytl-mt">{it["meta"]}</div>'
+        body += "</div>"
+    return f'<div class="ytl-wrap">{head}<div class="ytl">{body}</div></div>'
 
 
 def sub(text: str) -> str:
