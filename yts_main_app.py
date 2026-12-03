@@ -18,6 +18,7 @@ import yts_theme as T
 import yts_guide_gen as G
 import yts_roster as R
 import yts_yt_stats as YT
+import yts_timeline as TL
 from yts_import_flow import norm_month, norm_date
 
 st.set_page_config(page_title="YTS 全栈项目管理", page_icon="🎯", layout="wide",
@@ -1367,6 +1368,148 @@ def _edit_info_form(cid, c):
                 st.rerun()
 
 
+# ---------------------------------------------------------------------------
+# 日程 Timeline（详情页右栏 + 编辑 + 催稿文案）
+# ---------------------------------------------------------------------------
+def _tl_items(ms):
+    """里程碑列表 → theme.timeline_card 的 items"""
+    items = []
+    for m in ms:
+        cn = (m.get("cn") or "").strip()
+        span = TL.format_span(m)
+        items.append({
+            "label": esc(m.get("ko") or cn or "（미정）"),
+            "note": esc(m.get("note") or ""),
+            "meta": f"{esc(span)}　{esc(cn)}" if cn else esc(span),
+            "state": TL.state_of(m),
+        })
+    return items
+
+
+def _tl_draft(cid, c):
+    """编辑草稿：首次打开用库里的日程，库里为空则给默认五段节点。
+    每行带一个稳定 _uid，增删行时 Streamlit 控件 key 不会错位。"""
+    key = f"tl_draft_{cid}"
+    if key not in st.session_state:
+        base = TL.normalize(c.get("timeline")) or TL.default_rows()
+        for i, m in enumerate(base):
+            m.setdefault("_uid", f"r{i}")
+        st.session_state[key] = base
+    return st.session_state[key]
+
+
+def _timeline_editor(cid, c):
+    """全宽编辑区：一行一个节点（韩语 / 中文 / 日期 / 备注 / 완료 / 删除）"""
+    draft = _tl_draft(cid, c)
+    st.caption("日期支持 12/20、11/23~11/25、2026-12-20、12월 20일 等写法；"
+               "不写年份时按上线月份补年（12 月档期里的 11/23 = 今年 11/23），"
+               "没有上线月份才按今天顺延。勾 완료 后该节点不再进 T-1 天钉钉提醒。")
+    removed = []
+    for i, m in enumerate(draft):
+        uid = m["_uid"]
+        r1, r2, r3, r4, r5, r6 = st.columns([2.4, 1.6, 1.7, 1.5, 0.75, 0.45])
+        ko = r1.text_input("韩语节点", value=m.get("ko") or "",
+                           key=f"tlk_{cid}_{uid}", placeholder="가편본 전달")
+        cn = r2.text_input("中文", value=m.get("cn") or "",
+                           key=f"tlc_{cid}_{uid}", placeholder="初稿交付")
+        dt = r3.text_input("日期", value=TL.format_span(m) if m.get("from") else "",
+                           key=f"tld_{cid}_{uid}", placeholder="12/20 或 11/23~11/25")
+        note = r4.text_input("备注", value=m.get("note") or "",
+                             key=f"tln_{cid}_{uid}", placeholder="전달 예정")
+        done = r5.checkbox("완료", value=bool(m.get("done")),
+                           key=f"tlf_{cid}_{uid}", label_visibility="collapsed")
+        if r6.button("✕", key=f"tlx_{cid}_{uid}", help="删除该节点"):
+            removed.append(uid)
+        m.update({"ko": ko.strip(), "cn": cn.strip(), "note": note.strip(),
+                  "done": bool(done)})
+        m["_span_raw"] = dt.strip()
+    if removed:
+        st.session_state[f"tl_draft_{cid}"] = [m for m in draft
+                                               if m["_uid"] not in removed]
+        st.rerun()
+
+    b1, b2, b3, b4 = st.columns([1.4, 1.8, 1.4, 4.4])
+    if b1.button("➕ 添加节点", key=f"tladd_{cid}"):
+        d = st.session_state[f"tl_draft_{cid}"]
+        d.append({"ko": "", "cn": "", "from": "", "to": "", "note": "",
+                  "done": False, "_uid": f"n{int(time.time() * 1000)}"})
+        st.rerun()
+    if b2.button("🪄 套用默认五段日程", key=f"tldflt_{cid}",
+                 help="제품 선정 → 가편본 전달 → 피드백 → 최종본 전달 → 업로드"):
+        rows = TL.default_rows()
+        for i, m in enumerate(rows):
+            m["_uid"] = f"d{i}"
+        st.session_state[f"tl_draft_{cid}"] = rows
+        st.rerun()
+    if b3.button("♻️ 重置", key=f"tlrst_{cid}", help="丢弃未保存的修改"):
+        st.session_state.pop(f"tl_draft_{cid}", None)
+        st.rerun()
+    if b4.button("💾 保存日程", key=f"tlsave_{cid}", type="primary"):
+        rows = []
+        bad = []
+        for m in st.session_state[f"tl_draft_{cid}"]:
+            raw = m.get("_span_raw") or ""
+            f, t = TL.parse_date_span(raw, (c.get("plan_month") or "")[:4])
+            if raw and not f:
+                bad.append(raw)
+            rows.append({"ko": m.get("ko"), "cn": m.get("cn"),
+                         "from": f, "to": t,
+                         "note": m.get("note"), "done": m.get("done")})
+        if bad:
+            flash("err", f"日期格式无法识别：{'、'.join(bad)} — "
+                         "请用 12/20 或 11/23~11/25 这样的写法")
+            st.rerun()
+        rows = [r for r in rows if (r["ko"] or r["cn"]).strip()]
+        try:
+            store.update_timeline(cid, rows)
+        except RuntimeError as e:
+            # 最常见的是 collabs 表还没建 timeline 列（PGRST204 / 42703）
+            if "timeline" in str(e):
+                flash("err", "❌ 数据库还没有 timeline 列，日程无法保存。"
+                             "请到 Supabase → SQL Editor 执行："
+                             "ALTER TABLE public.collabs ADD COLUMN IF NOT EXISTS "
+                             "timeline jsonb DEFAULT '[]'::jsonb;")
+            else:
+                flash("err", f"日程保存失败：{str(e)[:200]}")
+            st.rerun()
+        st.session_state.pop(f"tl_draft_{cid}", None)
+        flash("ok", f"日程已保存（{len(rows)} 건）· 일정 저장 완료"
+              + ("" if rows else "；已清空该网红日程"))
+        st.rerun()
+
+
+def _timeline_copy_panel(cid, c, ms):
+    """催稿文案：选节点 → 生成中韩双语 → 可改 → mailto 预填 / 复制"""
+    if not ms:
+        st.info("先保存日程节点，才能生成催稿文案。")
+        return
+    labels = [TL.label(m) + (f" · {TL.format_span(m)}" if m.get("from") else "")
+              for m in ms]
+    pick = st.selectbox("选择要催的节点", labels, key=f"tlcp_{cid}")
+    m = ms[labels.index(pick)]
+    cp = TL.milestone_copy(m, c)
+    # 换节点时把生成结果灌进可编辑框（控件 key 固定，靠 last 标记判断是否重置）
+    lk = f"tlcp_last_{cid}"
+    if st.session_state.get(lk) != pick:
+        st.session_state[f"tlsu_{cid}"] = cp["subject"]
+        st.session_state[f"tlbo_{cid}"] = cp["body"]
+        st.session_state[lk] = pick
+    subj = st.text_input("邮件主题（可改）", key=f"tlsu_{cid}")
+    body = st.text_area("邮件正文（可改）", height=260, key=f"tlbo_{cid}")
+    st.caption("中文留档：" + cp["cn"].replace("\n", " / "))
+
+    email = (c.get("email") or "").strip()
+    m1, m2 = st.columns([2.2, 3.8])
+    if email:
+        href = ("mailto:" + quote(email, safe="")
+                + "?subject=" + quote(subj or "", safe="")
+                + "&body=" + quote(body or "", safe=""))
+        m1.markdown(f'<a class="act act-b" href="{esc(href)}" target="_blank">'
+                    f'📧 发给 {esc(email)}（预填）</a>', unsafe_allow_html=True)
+    else:
+        m1.caption("该网红没有联系邮箱，请先在基本信息里补上")
+    m2.code(body or "", language="text")
+
 def page_detail(collab_id):
     _from = st.session_state.get("detail_from", "activity")
     _back_labels = {"activity": "⬅ 返回活动", "dig": "⬅ 返回挖掘",
@@ -1425,18 +1568,7 @@ def page_detail(collab_id):
                         st.rerun()
             st.markdown('<div style="height:6px"></div>', unsafe_allow_html=True)
 
-    price_on = bool(c.get("price"))
-    st.markdown(T.stats_row([
-        ("报价（韩币）",
-         f"₩{int(c['price']):,}" if price_on else "未填",
-         "c-pink" if price_on else "c-amber"),
-        ("上线月份", esc(c.get("plan_month") or "-"), "c-purple"),
-        ("交稿截止", esc(c.get("submit_deadline") or "-"), "c-green"),
-        ("联系邮箱",
-         f'<span style="font-size:13px;font-weight:600">{esc(c["email"])}</span>'
-         if c.get("email") else "未填",
-         "c-green" if c.get("email") else "c-amber"),
-    ]), unsafe_allow_html=True)
+        # ---- 一分为二：左＝基本信息，右＝日程 Timeline ----
     _yt_cid = c.get("channel_id") or c["collab_id"]
     yt = YT.cached(_yt_cid)
     if yt is None and YT.get_key() and _yt_cid.startswith("UC"):
@@ -1451,49 +1583,99 @@ def page_detail(collab_id):
                      f'🛍 {esc(_cc)}</div>')
     else:
         _cat_html = esc(_cv or _cc or "-")
-    st.markdown(T.stats_row([
-        ("粉丝量", f"{fol:,}", "c-pink"),
-        ("垂类（内容 / 带货）", _cat_html, "c-purple"),
-        ("长视频总播放", f'{yt["long_views"]:,}' if yt else "-", "c-green"),
-        ("短视频总播放", f'{yt["short_views"]:,}' if yt else "-", "c-amber"),
-    ]), unsafe_allow_html=True)
-    # 重新抓取频道数据：新增/直接进履约时没抓到粉丝（显示 0），或粉丝后来变了，
-    # 在这里点一下即可按频道重新拉取真实粉丝数（并顺带回填空昵称/邮箱、补正频道ID）
-    _rf1, _rf2 = st.columns([2.2, 5.8])
-    if _rf1.button("🔄 重新抓取频道数据（粉丝/播放）",
-                   key=f"btn_refetch_{collab_id}", use_container_width=True,
-                   help="按频道主页重新抓取真实粉丝数并写回，解决新增后粉丝量为 0、"
-                        "无法重新抓数据的问题"):
-        if not YT.get_key():
-            flash("err", "未配置 YOUTUBE_API_KEY，无法抓取频道数据。"
-                  "请先在密钥设置里补上 YouTube API Key 再点。")
-        else:
-            with st.spinner("正在按频道重新抓取粉丝/播放数据…"):
-                res = store.refetch_channel_stats(collab_id)
-            _hard_refresh()
-            if res.get("ok"):
-                flash("ok", f"✅ 粉丝量已更新为 {int(res.get('subscribers') or 0):,}"
-                            f"（{res.get('msg','')}）。若播放/垂类仍为空，"
-                            "多为该频道未公开或链接无效，可手动补填。")
+    price_on = bool(c.get("price"))
+
+    _colL, _colR = st.columns([1, 1], gap="medium")
+    with _colL:
+        st.markdown(T.sub("基本信息 · 기본 정보"), unsafe_allow_html=True)
+        st.markdown(T.stats_row([
+            ("报价（韩币）",
+             f"₩{int(c['price']):,}" if price_on else "未填",
+             "c-pink" if price_on else "c-amber"),
+            ("上线月份", esc(c.get("plan_month") or "-"), "c-purple"),
+        ]), unsafe_allow_html=True)
+        st.markdown(T.stats_row([
+            ("粉丝量", f"{fol:,}", "c-pink"),
+            ("垂类（内容 / 带货）", _cat_html, "c-purple"),
+        ]), unsafe_allow_html=True)
+        st.markdown(T.stats_row([
+            ("长视频总播放", f'{yt["long_views"]:,}' if yt else "-", "c-green"),
+            ("短视频总播放", f'{yt["short_views"]:,}' if yt else "-", "c-amber"),
+        ]), unsafe_allow_html=True)
+        st.markdown(T.stats_row([
+            ("交稿截止", esc(c.get("submit_deadline") or "-"), "c-green"),
+            ("联系邮箱",
+             f'<span style="font-size:12px;font-weight:600;'
+             f'word-break:break-all">{esc(c["email"])}</span>'
+             if c.get("email") else "未填",
+             "c-green" if c.get("email") else "c-amber"),
+        ]), unsafe_allow_html=True)
+        # 重新抓取频道数据：新增/直接进履约时没抓到粉丝（显示 0），或粉丝后来变了，
+        # 在这里点一下即可按频道重新拉取真实粉丝数（并顺带回填空昵称/邮箱、补正频道ID）
+        if st.button("🔄 重新抓取频道数据（粉丝/播放）",
+                     key=f"btn_refetch_{collab_id}", use_container_width=True,
+                     help="按频道主页重新抓取真实粉丝数并写回，解决新增后粉丝量为 0、"
+                          "无法重新抓数据的问题"):
+            if not YT.get_key():
+                flash("err", "未配置 YOUTUBE_API_KEY，无法抓取频道数据。"
+                      "请先在密钥设置里补上 YouTube API Key 再点。")
             else:
-                flash("err", "⚠️ " + res.get("msg", "抓取失败"))
-        st.rerun()
-    if not YT.get_key():
-        st.caption("配置 YOUTUBE_API_KEY 后自动同步长/短总播放（缓存 7 天）")
-    _meta = []
-    if c.get("channel_url"):
-        _meta.append(f'频道 <a class="yts-link" href="{esc(c["channel_url"])}" '
-                     f'target="_blank">主页↗</a>')
-    if c.get("group_link"):
-        _meta.append(f'群 <a class="yts-link" href="{esc(c["group_link"])}" '
-                     f'target="_blank">链接↗</a>')
-    if c.get("notes"):
-        _meta.append(f'备注：{esc(c["notes"])}')
-    if _meta:
-        st.markdown('<div style="font-size:12.5px;font-weight:500;'
-                    'color:#86868b;margin:-8px 0 10px">'
-                    + "　·　".join(_meta) + "</div>",
+                with st.spinner("正在按频道重新抓取粉丝/播放数据…"):
+                    res = store.refetch_channel_stats(collab_id)
+                _hard_refresh()
+                if res.get("ok"):
+                    flash("ok", f"✅ 粉丝量已更新为 {int(res.get('subscribers') or 0):,}"
+                                f"（{res.get('msg','')}）。若播放/垂类仍为空，"
+                                "多为该频道未公开或链接无效，可手动补填。")
+                else:
+                    flash("err", "⚠️ " + res.get("msg", "抓取失败"))
+            st.rerun()
+        if not YT.get_key():
+            st.caption("配置 YOUTUBE_API_KEY 后自动同步长/短总播放（缓存 7 天）")
+        _meta = []
+        if c.get("channel_url"):
+            _meta.append(f'频道 <a class="yts-link" href="{esc(c["channel_url"])}" '
+                         f'target="_blank">主页↗</a>')
+        if c.get("group_link"):
+            _meta.append(f'群 <a class="yts-link" href="{esc(c["group_link"])}" '
+                         f'target="_blank">链接↗</a>')
+        if c.get("notes"):
+            _meta.append(f'备注：{esc(c["notes"])}')
+        if _meta:
+            st.markdown('<div style="font-size:12.5px;font-weight:500;'
+                        'color:#86868b;margin:-8px 0 10px">'
+                        + "　·　".join(_meta) + "</div>",
+                        unsafe_allow_html=True)
+
+    with _colR:
+        _ms = TL.normalize(c.get("timeline"))
+        _n_over = sum(1 for m in _ms if TL.state_of(m) == "over")
+        _n_done = sum(1 for m in _ms if m.get("done"))
+        _cnt = f"共 {len(_ms)} 건"
+        if _ms:
+            _cnt += f" · 완료 {_n_done} · 逾期 {_n_over}" if _n_over \
+                else f" · 완료 {_n_done}"
+        st.markdown(T.timeline_card(_tl_items(_ms), count=_cnt),
                     unsafe_allow_html=True)
+        _tb1, _tb2 = st.columns(2)
+        if _tb1.button("🗓 编辑日程", key=f"tledit_{collab_id}",
+                      use_container_width=True):
+            st.session_state[f"tlopen_{collab_id}"] = \
+                not st.session_state.get(f"tlopen_{collab_id}", False)
+            st.rerun()
+        if _tb2.button("📧 生成催稿文案", key=f"tlcopy_{collab_id}",
+                      use_container_width=True,
+                      help="按节点生成中韩双语文案，改完直接用邮件客户端发出"):
+            st.session_state[f"tlopen_c_{collab_id}"] = \
+                not st.session_state.get(f"tlopen_c_{collab_id}", False)
+            st.rerun()
+
+    if st.session_state.get(f"tlopen_{collab_id}"):
+        with st.expander("🗓 编辑日程 · 일정 편집", expanded=True):
+            _timeline_editor(collab_id, c)
+    if st.session_state.get(f"tlopen_c_{collab_id}"):
+        with st.expander("📧 催稿文案 · 리마인드 문구", expanded=True):
+            _timeline_copy_panel(collab_id, c, TL.normalize(c.get("timeline")))
 
     if st.session_state.get(f"edit_open_{collab_id}"):
         _edit_info_form(collab_id, c)
