@@ -109,30 +109,42 @@ def _sign_webhook_url(webhook, secret):
     return f"{webhook}{sep}timestamp={ts}&sign={sign}"
 
 
-def _send_group(title, md_text, reviewer=""):
-    """往群里发一条 markdown 通知；配了手机号/userid 就 @ 审核同学。返回 (ok, msg)"""
-    webhook = _cfg("DINGTALK_WEBHOOK")
+def _send_group(title, md_text, reviewer="", reviewers=None,
+                webhook=None, secret=None, inline_at=False):
+    """往群里发一条 markdown 通知；配了手机号/userid 就 @ 对应同学。返回 (ok, msg)
+
+    reviewer：单个名字（老调用方式）；reviewers：名字列表，多人 @。
+    webhook/secret：不传则用主群机器人（DINGTALK_WEBHOOK）。
+    inline_at=True：调用方已把 @手机号 写进正文，这里不再追加。"""
+    webhook = webhook if webhook is not None else _cfg("DINGTALK_WEBHOOK")
     if not webhook:
         return False, "群机器人未配置（DINGTALK_WEBHOOK）"
+    if secret is None:
+        secret = _cfg("DINGTALK_WEBHOOK_SECRET")
+    names = ([reviewer] if reviewer else []) + list(reviewers or [])
     at_uids, at_mobiles = [], []
-    if reviewer:
-        uid = _userids().get(reviewer)
-        mob = _mobiles().get(reviewer)
-        if uid:
+    uid_map = _userids()
+    mob_map = _mobiles()
+    for who in names:
+        uid = uid_map.get(who)
+        mob = mob_map.get(who)
+        if uid and str(uid) not in at_uids:
             at_uids.append(str(uid))
-        if mob:
+        if mob and str(mob) not in at_mobiles:
             at_mobiles.append(str(mob))
-            md_text += f"\n\n@{mob}"  # markdown 里必须写上 @手机号 才会显示
+            if not inline_at:
+                md_text += f"\n\n@{mob}"  # markdown 里必须写上 @手机号 才会显示
     body = {"msgtype": "markdown",
             "markdown": {"title": title, "text": md_text},
             "at": {"atUserIds": at_uids, "atMobiles": at_mobiles,
                    "isAtAll": False}}
     try:
-        r = requests.post(_sign_webhook_url(webhook, _cfg("DINGTALK_WEBHOOK_SECRET")),
+        r = requests.post(_sign_webhook_url(webhook, secret),
                           json=body, timeout=8)
         data = r.json() or {}
         if data.get("errcode") == 0:
-            who = f"并@{reviewer}" if (at_uids or at_mobiles) else ""
+            n_at = len(set(at_uids) | set(at_mobiles))
+            who = f"并@{n_at}人" if n_at else ""
             return True, f"群通知已发送{who}"
         em = str(data.get("errmsg") or r.text or "")[:120]
         if "keywords" in em:
@@ -345,6 +357,61 @@ def _send_group_ad(title, md_text, at_uids=None):
         return False, f"投放群通知发送失败：{em}"
     except Exception as e:
         return False, f"投放群通知发送失败：{e}"
+
+def notify_deadline_summary(due_rows, target="", at_owner=True):
+    """日程到期提醒（T-1 天）：一条群汇总，按负责人分组列出到期/逾期的里程碑。
+
+    due_rows: yts_timeline.collect_due() 的输出。返回 (ok, msg)
+    机器人默认走主群（DINGTALK_WEBHOOK）；要单独发履约群就配
+    DINGTALK_DEADLINE_WEBHOOK / DINGTALK_DEADLINE_WEBHOOK_SECRET。
+    """
+    if not due_rows:
+        return True, "明天没有到期的日程节点，跳过推送"
+    webhook = _cfg("DINGTALK_DEADLINE_WEBHOOK")
+    secret = _cfg("DINGTALK_DEADLINE_WEBHOOK_SECRET")
+    main_site = _cfg("DINGTALK_MAIN_SITE_URL")
+
+    n_over = sum(1 for r in due_rows if r.get("overdue"))
+    title = f"日程提醒 · {len(due_rows)}건"
+    head = (f"### 🗓 YTS 일정 마감 임박 · "
+            f"{target or '내일'}（到期 {len(due_rows) - n_over}건"
+            + (f" / 逾期 {n_over}건" if n_over else "") + "）\n")
+
+    # 按负责人分组，每人一段，组内按日期排
+    by_owner = {}
+    for r in due_rows:
+        by_owner.setdefault(r.get("owner") or "（无负责人）", []).append(r)
+    lines, owners = [head], []
+    mob_map = _mobiles()
+    for owner in sorted(by_owner, key=lambda k: (-len(by_owner[k]), k)):
+        rows = sorted(by_owner[owner], key=lambda x: (not x["overdue"], x["date"]))
+        # @ 写在负责人那行：markdown 里出现 @手机号 才会渲染成红点提醒
+        at_txt = ""
+        if at_owner and owner != "（无负责人）":
+            mob = mob_map.get(owner)
+            if mob:
+                at_txt = f" @{mob}"
+            owners.append(owner)
+        lines.append(f"**👤 {owner}**{at_txt} · {len(rows)}건")
+        for r in rows:
+            mark = "🔴逾期" if r["overdue"] else "⏰明日"
+            label = r.get("ko") or r.get("cn") or "일정"
+            cn = f"（{r['cn']}）" if r.get("cn") and r["cn"] != label else ""
+            line = (f"- {mark} **{r['name']}** · {label}{cn} · "
+                    f"{r['date']} · {r.get('month') or '-'}")
+            if main_site and r.get("collab_id"):
+                sep = "&" if "?" in main_site else "?"
+                line += (f" [👉 상세]({main_site}{sep}"
+                         f"detail={urllib.parse.quote(str(r['collab_id']))})")
+            lines.append(line)
+        lines.append("")
+    lines.append("기한 전에 크리에이터에게 전달·회신 요청 부탁드립니다 🙏")
+
+    ok, msg = _send_group(title, "\n".join(lines), reviewers=owners,
+                          webhook=webhook or None,
+                          secret=secret if webhook else None,
+                          inline_at=True)
+    return ok, msg
 
 
 def notify_daily_ad(pending_rows):
