@@ -358,6 +358,7 @@ def _send_group_ad(title, md_text, at_uids=None):
     except Exception as e:
         return False, f"投放群通知发送失败：{e}"
 
+
 def notify_deadline_summary(due_rows, target="", at_owner=True):
     """日程到期提醒（T-1 天）：一条群汇总，按负责人分组列出到期/逾期的里程碑。
 
