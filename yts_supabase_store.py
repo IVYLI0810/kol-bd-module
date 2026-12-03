@@ -27,6 +27,7 @@ import requests
 
 import yts_roster as R
 import yts_notify as N
+import yts_timeline as tl
 
 
 # ------------------------------------------------------------------ 连接配置
@@ -222,7 +223,7 @@ class YTSStore:
                  "video_comments", "product_views", "total_views")
     _NUM_COLS = ("gmv", "ctr", "conversion_rate")
     _BOOL_COLS = ("ad_needed", "ad_done", "deleted")
-    _JSON_COLS = ("audit_log", "videos", "products")
+    _JSON_COLS = ("audit_log", "videos", "products", "timeline")
     _ALL_COLS = (_TEXT_COLS + _INT_COLS + _NUM_COLS + _BOOL_COLS + _JSON_COLS +
                  ("channel_id", "plan_month"))
 
@@ -347,6 +348,7 @@ class YTSStore:
             "audit_log": audit_log,
             "videos": r.get("videos") or [],
             "products": r.get("products") or [],
+            "timeline": tl.normalize(r.get("timeline")),
             "ad_needed": bool(r.get("ad_needed")),
             "ad_done": bool(r.get("ad_done")),
             "total_views": r.get("total_views") or 0,
@@ -657,6 +659,20 @@ class YTSStore:
                 patch[k] = v
         if patch or clear:
             self._upd(collab_id, patch, clear_fields=clear)
+    # ---------------- 日程 Timeline（里程碑，存 JSONB） ----------------
+    def update_timeline(self, collab_id, milestones):
+        """整组覆盖写入。milestones 为空 → 清空该列。"""
+        rows = tl.normalize(milestones)
+        if not rows:
+            self._upd(collab_id, {}, clear_fields=["timeline"])
+        else:
+            self._upd(collab_id, {"timeline": rows})
+
+    def due_timeline_rows(self, target=None, days_before=1):
+        """扫全库，返回 target 当天到期（含已逾期）的里程碑。
+        供定时作业用：[{name, owner, label_ko, label_cn, date, overdue, ...}]"""
+        return tl.collect_due(self.list_all(), target=target,
+                              days_before=days_before)
 
     # ---------------- 三分支 ----------------
     def set_branch(self, collab_id, branch, done):
@@ -928,7 +944,7 @@ class YTSStore:
                           "recheck_video_url", "audit_status", "product_list",
                           "settlement", "settlement_note",
                           "submit_deadline", "submit_actual")
-    _CANCEL_CLEAR_JSON = ("audit_log", "videos", "products")
+    _CANCEL_CLEAR_JSON = ("audit_log", "videos", "products", "timeline")
     _CANCEL_CLEAR_NUM = ("price", "video_views", "video_likes", "video_comments",
                          "product_views", "total_views", "ctr", "orders",
                          "conversion_rate", "gmv")
