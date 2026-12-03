@@ -659,6 +659,7 @@ class YTSStore:
                 patch[k] = v
         if patch or clear:
             self._upd(collab_id, patch, clear_fields=clear)
+          
     # ---------------- 日程 Timeline（里程碑，存 JSONB） ----------------
     def update_timeline(self, collab_id, milestones):
         """整组覆盖写入。milestones 为空 → 清空该列。"""
