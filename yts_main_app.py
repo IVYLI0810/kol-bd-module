@@ -1510,6 +1510,7 @@ def _timeline_copy_panel(cid, c, ms):
         m1.caption("该网红没有联系邮箱，请先在基本信息里补上")
     m2.code(body or "", language="text")
 
+
 def page_detail(collab_id):
     _from = st.session_state.get("detail_from", "activity")
     _back_labels = {"activity": "⬅ 返回活动", "dig": "⬅ 返回挖掘",
@@ -1568,7 +1569,7 @@ def page_detail(collab_id):
                         st.rerun()
             st.markdown('<div style="height:6px"></div>', unsafe_allow_html=True)
 
-        # ---- 一分为二：左＝基本信息，右＝日程 Timeline ----
+    # ---- 一分为二：左＝基本信息，右＝日程 Timeline ----
     _yt_cid = c.get("channel_id") or c["collab_id"]
     yt = YT.cached(_yt_cid)
     if yt is None and YT.get_key() and _yt_cid.startswith("UC"):
