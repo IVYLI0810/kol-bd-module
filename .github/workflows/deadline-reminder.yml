@@ -1,0 +1,52 @@
+name: deadline-reminder
+
+# 每天 10:00（北京时间 = UTC+8，故 UTC 02:00）扫一遍所有在履约网红的日程 Timeline，
+# 把「明天到期」+「近 14 天内已逾期」的里程碑汇总成一条钉钉群消息，按负责人分组 @ 运营，
+# 让运营及时去通知/回收网红信息。
+# 每天只跑一次 —— 和 daily-push（一天两跑）分开，避免同一份清单刷屏。
+# GitHub 的 cron 可能有几分钟延迟，属正常现象。
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只打印清单、不真发钉钉（勾选=试运行）"
+        required: false
+        type: boolean
+        default: false
+      target_date:
+        description: "改目标到期日 YYYY-MM-DD（留空=明天），用于回看/预览"
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: 安装依赖
+        run: pip install -r requirements.txt
+      - name: 执行日程到期提醒
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          DINGTALK_APP_KEY: ${{ secrets.DINGTALK_APP_KEY }}
+          DINGTALK_APP_SECRET: ${{ secrets.DINGTALK_APP_SECRET }}
+          DINGTALK_WEBHOOK: ${{ secrets.DINGTALK_WEBHOOK }}
+          DINGTALK_WEBHOOK_SECRET: ${{ secrets.DINGTALK_WEBHOOK_SECRET }}
+          # 想单发到一个「履约日程群」就配这两项；不配则走 DINGTALK_WEBHOOK 主群
+          DINGTALK_DEADLINE_WEBHOOK: ${{ secrets.DINGTALK_DEADLINE_WEBHOOK }}
+          DINGTALK_DEADLINE_WEBHOOK_SECRET: ${{ secrets.DINGTALK_DEADLINE_WEBHOOK_SECRET }}
+          DINGTALK_REVIEW_USERIDS: ${{ secrets.DINGTALK_REVIEW_USERIDS }}
+          DINGTALK_REVIEW_MOBILES: ${{ secrets.DINGTALK_REVIEW_MOBILES }}
+          DINGTALK_MAIN_SITE_URL: ${{ secrets.DINGTALK_MAIN_SITE_URL }}
+        run: |
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          if [ -n "${{ inputs.target_date }}" ]; then ARGS="$ARGS --date ${{ inputs.target_date }}"; fi
+          python yts_deadline_push.py $ARGS
