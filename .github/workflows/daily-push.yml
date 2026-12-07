@@ -1,16 +1,25 @@
 name: daily-push
 
-# 每天 10:00 / 16:00（北京时间 = UTC+8，故 UTC 02:00 / 08:00）定时推送：
+# 原设计：每天 10:00 / 16:00（北京时间 = UTC+8，故 UTC 02:00 / 08:00）定时推送
 #   待审核清单 → 钉钉群机器人 @对接同学
 #   待投放清单 → 投放群机器人 @投放负责人
 # 数据源为 Supabase 共享库（与主站同一份），不再读钉钉宜搭。
-# 日程到期（T-1 天）提醒见 deadline-reminder.yml，那个每天只跑一次。
-# GitHub 的 cron 可能有几分钟延迟，属正常现象。
+# 日程到期（T-1 天）提醒见 deadline-reminder.yml。
+#
+# ⚠️ 2026-12-04 起：钉钉定时推送**已停用**（schedule 注释掉，脚本与逻辑全部保留）。
+# 想恢复自动推送：把下面 schedule 三行的 # 号删掉即可。
+# 临时想看清单：Actions → daily-push → Run workflow，默认勾着"只打印不发送"。
 on:
-  schedule:
-    - cron: "0 2 * * *"
-    - cron: "0 8 * * *"
-  workflow_dispatch: {}  # 允许在 Actions 页面手动点 Run 测试
+  # schedule:
+  #   - cron: "0 2 * * *"        # UTC 02:00 = 北京时间 10:00
+  #   - cron: "0 8 * * *"        # UTC 08:00 = 北京时间 16:00
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "只打印清单、不真发钉钉（勾选=试运行）"
+        required: false
+        type: boolean
+        default: true            # 默认勾上：手动点 Run 也不会真发到群里
 
 jobs:
   push:
@@ -38,4 +47,7 @@ jobs:
           DINGTALK_LIAISON: ${{ secrets.DINGTALK_LIAISON }}
           DINGTALK_REVIEW_SITE_URL: ${{ secrets.DINGTALK_REVIEW_SITE_URL }}
           DINGTALK_MAIN_SITE_URL: ${{ secrets.DINGTALK_MAIN_SITE_URL }}
-        run: python yts_daily_push.py
+        run: |
+          ARGS=""
+          if [ "${{ inputs.dry_run }}" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          python yts_daily_push.py $ARGS
