@@ -6,15 +6,17 @@ name: deadline-reminder
 # 每天只跑一次 —— 和 daily-push（一天两跑）分开，避免同一份清单刷屏。
 # GitHub 的 cron 可能有几分钟延迟，属正常现象。
 on:
-  schedule:
-    - cron: "0 2 * * *"
+  # ⚠️ 2026-12-04 钉钉定时通知已停用（schedule 整段注释掉，代码全部保留）。
+  # 恢复自动推送：删掉下面两行的 # 号即可，其余不用动。
+  # schedule:
+  #   - cron: "0 2 * * *"        # UTC 02:00 = 北京时间 10:00
   workflow_dispatch:
     inputs:
       dry_run:
         description: "只打印清单、不真发钉钉（勾选=试运行）"
         required: false
         type: boolean
-        default: false
+        default: true            # 默认勾上：手动点 Run 也不会真发到群里
       target_date:
         description: "改目标到期日 YYYY-MM-DD（留空=明天），用于回看/预览"
         required: false
