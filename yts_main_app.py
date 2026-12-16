@@ -43,6 +43,47 @@ if getattr(store, "demo", False):
              "确认 YIDA_ACCESS_KEY_ID / YIDA_ACCESS_KEY_SECRET 两行存在后保存重启。")
 esc = html.escape
 NOW_MONTH = datetime.now().strftime("%Y-%m")
+_MONTH_OTHER = "其他（手输）"
+_MONTH_NONE = "（不设置）"
+
+
+def _month_options(extra="", allow_empty=False):
+    """月份下拉选项：过去1个月 + 本月 + 未来3个月，
+    再并入记录自身月份（编辑老记录时不会选不到），末尾留手输兜底。"""
+    base = datetime.now().replace(day=1)
+    opts = []
+    for delta in (-1, 0, 1, 2, 3):
+        _y, _m = base.year, base.month + delta
+        _y += (_m - 1) // 12
+        _m = (_m - 1) % 12 + 1
+        opts.append(f"{_y}-{_m:02d}")
+    if extra and extra not in opts:
+        opts.append(extra)
+    opts.sort()
+    if allow_empty:
+        opts.insert(0, _MONTH_NONE)
+    return opts + [_MONTH_OTHER]
+
+
+def _month_picker(col, label, key, default="", allow_empty=False):
+    """月份选择器：下拉点选写不错；选「其他」才出手输框，
+    手输也经 norm_month 归一（2027-1 / 2027.1 / 2027年1月 → 2027-01）。"""
+    opts = _month_options(default, allow_empty)
+    if allow_empty and not default:
+        init = _MONTH_NONE
+    elif default in opts:
+        init = default
+    else:
+        init = _MONTH_OTHER if default else NOW_MONTH
+    pick = col.selectbox(label, opts, index=opts.index(init), key=key)
+    if pick == _MONTH_NONE:
+        return ""
+    if pick != _MONTH_OTHER:
+        return pick
+    raw = col.text_input("手输月份（自动规范：2027-1 / 2027.1 / 2027年1月 都收）",
+                         value="" if default in opts else default,
+                         key=f"{key}_raw", placeholder=NOW_MONTH)
+    return norm_month(raw)
 
 
 def _backend_label():
@@ -296,8 +337,7 @@ def dlg_add():
     month, price, reuse = "", 0, None
     if _to_ful:
         m1, m2 = st.columns(2)
-        month = m1.text_input("上线月份（如 2026-11）", key="add_month",
-                              placeholder=NOW_MONTH)
+        month = _month_picker(m1, "上线月份", "add_month")
         price = m2.number_input("报价（韩币）", min_value=0, step=10000,
                                 key="add_price")
         reuse = st.radio("能否二次利用", ["请选择", "可二次利用", "不可二次利用"],
@@ -328,7 +368,7 @@ def dlg_add():
                     "channel_id": cid, "channel_name": cname,
                     "category": cat.strip(), "subscribers": subs,
                     "recruiter": actor, "email": email,
-                    "plan_month": month.strip() if _to_ful else "",
+                    "plan_month": norm_month(month) if _to_ful else "",
                 }
                 if _to_ful:
                     rec["stage"] = "已确认"
@@ -365,8 +405,7 @@ def dlg_confirm(c):
                 f'{int(c.get("followers") or 0):,} 粉丝',
                 unsafe_allow_html=True)
     m1, m2 = st.columns(2)
-    month = m1.text_input("上线月份（如 2026-12）", NOW_MONTH,
-                          key=f"cf_m_{cid}")
+    month = _month_picker(m1, "上线月份", f"cf_m_{cid}", NOW_MONTH)
     price = m2.number_input("报价（韩币）", min_value=0, step=10000,
                             value=int(c.get("price") or 0), key=f"cf_p_{cid}")
     _reuse_opts = ["请选择", "可二次利用", "不可二次利用"]
@@ -396,7 +435,7 @@ def dlg_confirm(c):
             st.error(f"还差 {len(_miss)} 项：{'、'.join(_miss)}")
         else:
             with st.spinner("正在写入并刷新履约栏…"):
-                store.confirm_collab(cid, month, price,
+                store.confirm_collab(cid, norm_month(month), price,
                                      reusable=(reuse == "可二次利用"),
                                      settle_note=note)
                 # 日历点选的两个日期直接写进日程节点 → 左栏日历立即可见
@@ -976,7 +1015,7 @@ def page_activity():
                   '未开始不标色（详情页日程打勾）</span>'),
             unsafe_allow_html=True)
         _today = datetime.now()
-        _months = sorted({c["plan_month"] for c in fuls
+        _months = sorted({norm_month(c["plan_month"]) for c in fuls
                           if c.get("plan_month")}) or [_today.strftime("%Y-%m")]
         _cur_m = _today.strftime("%Y-%m")
         _cal_m = cal_c1.selectbox(
@@ -1056,11 +1095,13 @@ def page_activity():
         if not open_fuls:
             st.markdown(T.empty_hint("暂无履约中网红，在左栏「确认合作」后进入此栏"),
                         unsafe_allow_html=True)
-        months = sorted({c["plan_month"] for c in open_fuls})
+        months = sorted({norm_month(c["plan_month"]) for c in open_fuls
+                         if c.get("plan_month")})
         for i in range(0, len(months), 2):
             cols = st.columns(2)
             for col, m in zip(cols, months[i:i + 3]):
-                rows = [x for x in open_fuls if x["plan_month"] == m]
+                rows = [x for x in open_fuls
+                        if norm_month(x["plan_month"]) == m]
                 cards_html = ""
                 for ci, c in enumerate(rows):
                     # nav_index=ci → 卡片走 #detail=<列内序号>，由本 iframe 后的隐藏
@@ -1133,8 +1174,8 @@ def _edit_info_form(cid, c):
             price_v = e1.number_input(
                 "报价（韩币）", min_value=0, step=10000,
                 value=int(c.get("price") or 0), key="ed_price")
-            month_v = e2.text_input("上线月份（如 2026-09）",
-                                    value=c.get("plan_month") or "", key="ed_month")
+            month_v = _month_picker(e2, "上线月份", "ed_month",
+                                    c.get("plan_month") or "", allow_empty=True)
             email_v = e3.text_input("联系邮箱",
                                     value=c.get("email") or "", key="ed_email")
             e4, e5, e6 = st.columns(3)
@@ -2977,14 +3018,14 @@ def page_analysis():
         elif closed_recs:
             st.warning("未配置 YOUTUBE_API_KEY：视频数据无法抓取。"
                        "请到 Streamlit Cloud → Settings → Secrets 添加后使用一键刷新")
-    months = sorted({r["plan_month"] for r in recs if r.get("plan_month")},
-                    reverse=True)
+    months = sorted({norm_month(r["plan_month"]) for r in recs
+                     if r.get("plan_month")}, reverse=True)
     # 月份筛选先读上一次的选择（顶栏导出按钮要先于 pills 渲染就拿到数据）
     _sel = st.session_state.get("ana_month", "全部")
     if _sel != "全部" and _sel not in months:
         _sel = "全部"
     if _sel != "全部":
-        recs = [r for r in recs if r["plan_month"] == _sel]
+        recs = [r for r in recs if norm_month(r["plan_month"]) == _sel]
     closed_recs = [r for r in recs if r.get("is_closed")]
 
     # ---- 预构建看板聚合与三维度表：顶栏导出与各 Tab 共用，避免重复计算 ----
