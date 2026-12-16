@@ -43,25 +43,32 @@ def get_key() -> str:
         return ""
 
 
+_VID_CHARS = r"[A-Za-z0-9_-]"
+# videoId 恰好 11 位：后面不能再跟 ID 字符，否则说明链接多/错字符，
+# 截前 11 位会静默命中另一条视频的数据，必须判为无效。
+_VID_PAT = rf"({_VID_CHARS}{{11}})(?!{_VID_CHARS})"
+
+
 def extract_video_id(url: str) -> str:
     """从任意形态的 YouTube 链接提取 videoId；无法提取返回 ''。
 
     覆盖：watch?v= / youtu.be/ / shorts/ / embed/ / live/ / 裸ID
     （注意 Shorts 和短链格式，仅匹配 watch?v= 会漏抓）
+    ID 位数或字符不合法一律返回 ''，不做截断猜测。
     """
     s = str(url or "").strip()
     if not s:
         return ""
     # 1) ?v= 参数（watch / m.youtube / 带其它参数）
-    m = re.search(r"[?&]v=([\w-]{11})", s)
+    m = re.search(rf"[?&]v={_VID_PAT}", s)
     if m:
         return m.group(1)
     # 2) 路径形态：youtu.be/ID · shorts/ID · embed/ID · live/ID · v/ID
-    m = re.search(r"(?:youtu\.be/|/shorts/|/embed/|/live/|/v/)([\w-]{11})", s)
+    m = re.search(rf"(?:youtu\.be/|/shorts/|/embed/|/live/|/v/){_VID_PAT}", s)
     if m:
         return m.group(1)
     # 3) 裸 videoId
-    if re.fullmatch(r"[\w-]{11}", s):
+    if re.fullmatch(rf"{_VID_CHARS}{{11}}", s):
         return s
     return ""
 
