@@ -891,72 +891,76 @@ def page_activity():
             ("✅ 已闭环", len(closed), "c-green"),
         ]), unsafe_allow_html=True)
 
-    # ---- 🗓 我的日程日历：本月「初稿交付 / 视频上传」节点，原生网格不压字 ----
-    _CAL_NODES = ("初稿交付", "视频上传")
-    _CAL_TAG = {"初稿交付": "初稿", "视频上传": "上传"}
-    _CAL_COLOR = {"初稿交付": "#c2507a", "视频上传": "#3f9ec9"}
-    cal_h, cal_c1, cal_c2 = st.columns([2.2, 1.2, 1.6])
-    cal_h.markdown(T.sub("🗓 我的日程日历"), unsafe_allow_html=True)
-    _today = datetime.now()
-    _months = sorted({c["plan_month"] for c in fuls
-                      if c.get("plan_month")}) or [_today.strftime("%Y-%m")]
-    _cur_m = _today.strftime("%Y-%m")
-    _cal_m = cal_c1.selectbox(
-        "月份", _months, key="act_cal_month", label_visibility="collapsed",
-        index=_months.index(_cur_m) if _cur_m in _months else len(_months) - 1)
-    _cal_all = cal_c2.checkbox("看全部对接人", key="act_cal_all")
-    _cal_src = (_L["negotiating"] + _L["fulfilling"]) if _cal_all \
-        else (negs + fuls)
-    _events = {}
-    for c in _cal_src:
-        for m in c.get("timeline") or []:
-            cn = str(m.get("cn") or "").strip()
-            if cn not in _CAL_NODES:
-                continue
-            d = TL.due_date(m)
-            if d and d.startswith(_cal_m):
-                _events.setdefault(d, []).append(
-                    (cn, c["name"], c.get("recruiter") or "-"))
-    import calendar as _calmod
-    _weeks = _calmod.Calendar(firstweekday=0).monthdatescalendar(
-        int(_cal_m[:4]), int(_cal_m[5:7]))
-    for _c, _w in zip(st.columns(7), ("一", "二", "三", "四", "五", "六", "日")):
-        _c.markdown(f'<div style="text-align:center;font-size:13px;font-weight:700;'
-                    f'color:#86868b;padding:2px 0 4px">{_w}</div>',
-                    unsafe_allow_html=True)
-    for _wk in _weeks:
-        _maxn = max(len(_events.get(d.strftime("%Y-%m-%d"), [])) for d in _wk)
-        _cellh = max(96, 40 + _maxn * 46)
-        for _col, _d in zip(st.columns(7), _wk):
-            _ds = _d.strftime("%Y-%m-%d")
-            _out = (_d.month != int(_cal_m[5:7]))
-            _ist = (_ds == _today.strftime("%Y-%m-%d"))
-            _bg = "#fffbe8" if _ist else ("#fbfbfd" if _out else "#ffffff")
-            _bd = "#f0c36d" if _ist else "#e8e8ed"
-            _chips = ""
-            for _node, _nm, _rc in _events.get(_ds, []):
-                _ncol = _CAL_COLOR[_node]
-                _chips += (
-                    f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}" '
-                    f'style="border-left:4px solid {_ncol};background:#f7f7fa;'
-                    f'border-radius:6px;padding:2px 6px;margin-top:4px;'
-                    f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
-                    f'<span style="font-size:12px;color:{_ncol};font-weight:700">'
-                    f'{_CAL_TAG[_node]}</span> '
-                    f'<span style="font-size:13px;font-weight:700">{esc(_nm)}'
-                    f'</span></div>')
-            _col.markdown(
-                f'<div style="background:{_bg};border:1px solid {_bd};'
-                f'border-radius:10px;padding:5px 7px;height:{_cellh}px;'
-                f'overflow:hidden;{"opacity:.45;" if _out else ""}">'
-                f'<div style="font-size:15px;font-weight:800;'
-                f'{"color:#b8860b" if _ist else "#1d1d1f"}">{_d.day}</div>'
-                f'{_chips}</div>', unsafe_allow_html=True)
-    if not _events:
-        st.caption("本月没有「初稿交付 / 视频上传」日程：在卡片详情 → 日程 里"
-                   "日历点选日期后，会自动出现在这里。")
+    # ---- 左右布局：日程日历+洽谈在左，履约在右（旧上下排浪费横向空间） ----
+    left, right = st.columns([1.5, 1])
 
-    left, right = st.columns([1, 2])
+    with left:
+        # 🗓 我的日程日历：本月「初稿交付 / 视频上传」节点，紧凑网格不压字
+        _CAL_NODES = ("初稿交付", "视频上传")
+        _CAL_TAG = {"初稿交付": "初稿", "视频上传": "上传"}
+        _CAL_COLOR = {"初稿交付": "#c2507a", "视频上传": "#3f9ec9"}
+        cal_h, cal_c1, cal_c2 = st.columns([1.5, 1.1, 1.1])
+        cal_h.markdown(T.sub("🗓 我的日程日历"), unsafe_allow_html=True)
+        _today = datetime.now()
+        _months = sorted({c["plan_month"] for c in fuls
+                          if c.get("plan_month")}) or [_today.strftime("%Y-%m")]
+        _cur_m = _today.strftime("%Y-%m")
+        _cal_m = cal_c1.selectbox(
+            "月份", _months, key="act_cal_month", label_visibility="collapsed",
+            index=_months.index(_cur_m) if _cur_m in _months else len(_months) - 1)
+        _cal_all = cal_c2.checkbox("看全部对接人", key="act_cal_all")
+        _cal_src = (_L["negotiating"] + _L["fulfilling"]) if _cal_all \
+            else (negs + fuls)
+        _events = {}
+        for c in _cal_src:
+            for m in c.get("timeline") or []:
+                cn = str(m.get("cn") or "").strip()
+                if cn not in _CAL_NODES:
+                    continue
+                d = TL.due_date(m)
+                if d and d.startswith(_cal_m):
+                    _events.setdefault(d, []).append(
+                        (cn, c["name"], c.get("recruiter") or "-"))
+        import calendar as _calmod
+        _weeks = _calmod.Calendar(firstweekday=0).monthdatescalendar(
+            int(_cal_m[:4]), int(_cal_m[5:7]))
+        for _c, _w in zip(st.columns(7), ("一", "二", "三", "四", "五", "六", "日")):
+            _c.markdown(f'<div style="text-align:center;font-size:12px;'
+                        f'font-weight:700;color:#86868b;padding:1px 0 3px">'
+                        f'{_w}</div>', unsafe_allow_html=True)
+        for _wk in _weeks:
+            _maxn = max(len(_events.get(d.strftime("%Y-%m-%d"), []))
+                        for d in _wk)
+            _cellh = max(64, 30 + _maxn * 34)
+            for _col, _d in zip(st.columns(7), _wk):
+                _ds = _d.strftime("%Y-%m-%d")
+                _out = (_d.month != int(_cal_m[5:7]))
+                _ist = (_ds == _today.strftime("%Y-%m-%d"))
+                _bg = "#fffbe8" if _ist else ("#fbfbfd" if _out else "#ffffff")
+                _bd = "#f0c36d" if _ist else "#e8e8ed"
+                _chips = ""
+                for _node, _nm, _rc in _events.get(_ds, []):
+                    _ncol = _CAL_COLOR[_node]
+                    _chips += (
+                        f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}" '
+                        f'style="border-left:3px solid {_ncol};background:#f7f7fa;'
+                        f'border-radius:5px;padding:1px 5px;margin-top:3px;'
+                        f'white-space:nowrap;overflow:hidden;'
+                        f'text-overflow:ellipsis">'
+                        f'<span style="font-size:11px;color:{_ncol};'
+                        f'font-weight:700">{_CAL_TAG[_node]}</span> '
+                        f'<span style="font-size:12px;font-weight:700">'
+                        f'{esc(_nm)}</span></div>')
+                _col.markdown(
+                    f'<div style="background:{_bg};border:1px solid {_bd};'
+                    f'border-radius:8px;padding:3px 5px;height:{_cellh}px;'
+                    f'overflow:hidden;{"opacity:.45;" if _out else ""}">'
+                    f'<div style="font-size:13px;font-weight:800;'
+                    f'{"color:#b8860b" if _ist else "#1d1d1f"}">{_d.day}</div>'
+                    f'{_chips}</div>', unsafe_allow_html=True)
+        if not _events:
+            st.caption("本月没有「初稿交付 / 视频上传」日程：在卡片详情 → 日程 里"
+                       "日历点选日期后，会自动出现在这里。")
 
     with left:
         st.markdown(T.sub("💬 洽谈中"), unsafe_allow_html=True)
@@ -1068,8 +1072,8 @@ def page_activity():
             st.markdown(T.empty_hint("暂无履约中网红，在左栏「确认合作」后进入此栏"),
                         unsafe_allow_html=True)
         months = sorted({c["plan_month"] for c in open_fuls})
-        for i in range(0, len(months), 3):
-            cols = st.columns(3)
+        for i in range(0, len(months), 2):
+            cols = st.columns(2)
             for col, m in zip(cols, months[i:i + 3]):
                 rows = [x for x in open_fuls if x["plan_month"] == m]
                 cards_html = ""
