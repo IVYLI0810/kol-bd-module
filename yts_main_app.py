@@ -961,8 +961,8 @@ def page_activity():
             ("✅ 已闭环", len(closed), "c-green"),
         ]), unsafe_allow_html=True)
 
-    # ---- 左右布局：日程日历+洽谈在左，履约在右（旧上下排浪费横向空间） ----
-    left, right = st.columns([1.5, 1])
+    # ---- 左右布局：日程日历在左、履约在右，各占一半 ----
+    left, right = st.columns([1, 1])
 
     with left:
         # 🗓 我的日程日历：本月「初稿交付 / 视频上传」节点，紧凑网格不压字
@@ -972,8 +972,8 @@ def page_activity():
         cal_h, cal_c1, cal_c2 = st.columns([1.5, 1.1, 1.1])
         cal_h.markdown(
             T.sub('🗓 我的日程日历 <span style="font-size:11px;'
-                  'font-weight:600;color:#86868b">🟩 已完成 · 🟥 未完成'
-                  '（详情页日程打勾）</span>'),
+                  'font-weight:600;color:#86868b">🟩 已完成 · 🟥 逾期未完成 · '
+                  '未开始不标色（详情页日程打勾）</span>'),
             unsafe_allow_html=True)
         _today = datetime.now()
         _months = sorted({c["plan_month"] for c in fuls
@@ -1012,16 +1012,21 @@ def page_activity():
                 _ds = _d.strftime("%Y-%m-%d")
                 _out = (_d.month != int(_cal_m[5:7]))
                 _ist = (_ds == _today.strftime("%Y-%m-%d"))
+                _late = _ds < _today.strftime("%Y-%m-%d")
                 _bg = "#fffbe8" if _ist else ("#fbfbfd" if _out else "#ffffff")
                 _bd = "#f0c36d" if _ist else "#e8e8ed"
                 _chips = ""
                 for _node, _nm, _rc, _done in _events.get(_ds, []):
                     _ncol = _CAL_COLOR[_node]
-                    _scol = "#34a853" if _done else "#e05252"
-                    _sbg = "#e8f5e9" if _done else "#fdecea"
+                    if _done:
+                        _scol, _sbg = "#34a853", "#e8f5e9"
+                    elif _late:
+                        _scol, _sbg = "#e05252", "#fdecea"
+                    else:
+                        _scol, _sbg = _ncol, "#f7f7fa"
                     _chips += (
                         f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}'
-                        f' · {"已完成" if _done else "未完成"}" '
+                        f' · {"已完成" if _done else ("逾期未完成" if _late else "未开始")}" '
                         f'style="border-left:3px solid {_scol};background:{_sbg};'
                         f'border-radius:4px;padding:0 4px;margin-top:2px;'
                         f'height:17px;line-height:17px;'
@@ -1043,40 +1048,6 @@ def page_activity():
         if not _events:
             st.caption("本月没有「初稿交付 / 视频上传」日程：在卡片详情 → 日程 里"
                        "日历点选日期后，会自动出现在这里。")
-
-    with left:
-        # ⏳ 待进入履约：一人一行，点按钮弹窗填报价/二次利用/日期后进右栏。
-        # 旧「洽谈中」展开卡表单已删——这些信息统一在进履约那一刻填。
-        if negs:
-            st.markdown(T.sub(f"⏳ 待进入履约（{len(negs)}）"),
-                        unsafe_allow_html=True)
-            for c in negs:
-                _r1, _r2, _r3 = st.columns([2.6, 0.9, 0.9])
-                _r1.markdown(
-                    f'**{esc(c["name"])}** · {esc(c.get("category") or "-")} · '
-                    f'{int(c.get("followers") or 0):,} 粉丝',
-                    unsafe_allow_html=True)
-                _em = (c.get("email") or "").strip()
-                if _em:
-                    _r2.link_button(
-                        "✉️ 邮件",
-                        "mailto:" + quote(_em, safe="") + "?subject="
-                        + quote(f"[AliExpress] {c['name']} 콜라보 제안 · "
-                                f"{NOW_MONTH}")
-                        + "&body=" + quote(f"안녕하세요 {c['name']}님!\n\n"
-                                           f"AliExpress Korea {filter_by}"
-                                           "입니다.\n"),
-                        use_container_width=True)
-                else:
-                    _r2.link_button("✉️ 邮件", "#", disabled=True,
-                                    use_container_width=True,
-                                    help="该网红还没登记邮箱")
-                if _r3.button("🚀 进履约", key=f"neg_go_{c['collab_id']}",
-                              type="primary", use_container_width=True):
-                    dlg_confirm(c)
-        else:
-            st.caption("暂无待进入履约的网红：顶部搜到网红后点「🚀 进履约」"
-                       "直接开卡。")
 
     with right:
         st.markdown(T.sub("🚀 履约中（按月份分组）"), unsafe_allow_html=True)
