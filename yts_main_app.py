@@ -164,13 +164,23 @@ def _detail_targets(cids, frm, key_prefix):
                   on_click=_open_detail, args=(cid, frm))
 
 
-# ---- 常驻顶部导航条：首页/挖掘/活动/分析 一点直达（会话内切换，不刷新） ----
+# ---- 常驻顶部导航条：首页/活动/分析 一点直达（会话内切换，不刷新） ----
 def render_nav():
+    # 全局字号：Streamlit 组件按 rem 布局，根字号 16→17.5px 整体放大一档。
+    # 旧版各页手写的 11~12px 在 2K 外接屏上偏小，且笔记本/外接屏观感不一致。
+    st.markdown(
+        '<style>html{font-size:17.5px}'
+        '.stButton>button{font-size:.95rem;font-weight:600}'
+        '[data-testid="stTextInput"] input,'
+        '[data-testid="stNumberInput"] input,'
+        '[data-baseweb="select"] div{font-size:.95rem}'
+        '.stMarkdown p,.stMarkdown li{font-size:.92rem}</style>',
+        unsafe_allow_html=True)
     cur = st.session_state.get("page", "home")
     hi = "activity" if cur == "detail" else cur
-    pages = [("home", "🏠 首页"), ("dig", "🔍 挖掘"),
+    pages = [("home", "🏠 首页"),
              ("activity", "📋 活动"), ("analysis", "📊 分析")]
-    cols = st.columns([1, 1, 1, 1, 5])
+    cols = st.columns([1, 1, 1, 6])
     for i, (pg, label) in enumerate(pages):
         active = (pg == hi)
         if cols[i].button(label, key=f"nav_{pg}",
@@ -180,16 +190,16 @@ def render_nav():
     # 最右那格常驻显示当前身份（只读）：身份只在首页选，
     # 各模块不再重复放选择器，这里让人随时知道「现在是谁在操作」。
     _me = _current_actor()
-    _sty = ('font-size:13px;line-height:34px;text-align:right;padding-right:2px;'
+    _sty = ('font-size:14px;line-height:34px;text-align:right;padding-right:2px;'
             'white-space:nowrap;overflow:hidden;text-overflow:ellipsis')
     if _me:
         _tip = '' if cur == "home" else \
             '<span style="color:#86868b;font-weight:500">（首页可切换）</span>'
-        cols[4].markdown(f'<div style="{_sty}">🧑 当前身份：'
+        cols[3].markdown(f'<div style="{_sty}">🧑 当前身份：'
                          f'<b>{esc(_me)}</b> {_tip}</div>',
                          unsafe_allow_html=True)
     else:
-        cols[4].markdown(f'<div style="{_sty};color:#c2507a">'
+        cols[3].markdown(f'<div style="{_sty};color:#c2507a">'
                          f'🧑 未选身份 · 请在首页选择</div>',
                          unsafe_allow_html=True)
     st.markdown('<div style="height:6px"></div>', unsafe_allow_html=True)
@@ -241,11 +251,10 @@ def page_home():
     ]), unsafe_allow_html=True)
 
     entries = [
-        ("dig", "🔍", "挖掘", "维护挖掘池：已发邮件 → 标记洽谈中，两步流入活动"),
-        ("activity", "📋", "活动", "确认合作 → 前期准备 → 下单 → 拍摄 → 审核 → 闭环"),
-        ("analysis", "📊", "分析", "播放 / 点击率 / 成交量 / GMV 概览"),
+        ("activity", "📋", "活动", "搜网红→发邮件→标洽谈→确认合作→履约→审核→闭环，一站完成"),
+        ("analysis", "📊", "分析", "播放 / 点击率 / 成交量 / GMV 概览 + 一键导入数据"),
     ]
-    cols = st.columns(3)
+    cols = st.columns(2)
     for col, (pg, icon, title, desc) in zip(cols, entries):
         with col:
             with st.container():
@@ -265,72 +274,27 @@ def page_home():
                     go(pg)
 
 
-# ============================ 挖掘模块 ============================
+# ============================ 新增网红（极简：只填 链接/分类/月份/报价） ====
 @st.dialog("➕ 新增网红", width="large")
 def dlg_add():
     import yts_channel_lookup as LK
     actor = _current_actor()
-    # 首次打开给每字段一个默认值（之后一律以 session_state 为准）
     st.session_state.setdefault("add_raw", "")
-    st.session_state.setdefault("add_cid", "")
-    st.session_state.setdefault("add_name", "")
     st.session_state.setdefault("add_cat", "")
-    st.session_state.setdefault("add_subs", 0)
-    st.session_state.setdefault("add_email", "")
-    st.session_state.setdefault("add_month", "")
+    st.session_state.setdefault("add_month", NOW_MONTH)
     st.session_state.setdefault("add_price", 0)
-    st.session_state.setdefault("add_settle_note", "")
-    if not st.session_state.get("add_rec"):
-        st.session_state["add_rec"] = actor
     mode = st.pills(
-        "加到哪里", ["🔍 先进挖掘池", "🚀 直接进履约"],
-        default="🔍 先进挖掘池", key="add_mode")
+        "加到哪里", ["🚀 直接进履约", "🔍 先进挖掘池"],
+        default="🚀 直接进履约", key="add_mode")
     _to_ful = (mode or "").startswith("🚀")
-    st.caption("贴频道主页链接点「🔎 自动识别」：自动带出最新粉丝数 / 昵称 / "
-               "你之前给这个频道标过的内容垂类，邮箱尽力抓取（抓不到就手填）。"
-               "挖掘人默认＝你当前选的名字。"
-               + ("「直接进履约」＝跳过挖掘/洽谈，建好就是当月履约中记录。"
-                  if _to_ful else "「先进挖掘池」＝只入池，后续再标邮件/洽谈。"))
-    raw = st.text_input("频道主页链接 / @handle / 频道ID", key="add_raw",
+    st.caption("只填 4 项：**主页链接、内容垂类、上线月份、报价**。"
+               "昵称 / 频道ID / 粉丝数 / 邮箱 保存时自动用 YouTube API 抓取；"
+               "对接人＝你当前身份。")
+    raw = st.text_input("频道主页链接 / @handle / 频道ID（必填）", key="add_raw",
                         placeholder="https://youtube.com/@xxx 或 UCxxxx")
-    if st.button("🔎 自动识别", key="add_lookup_btn", use_container_width=True):
-        if not raw.strip():
-            st.warning("先粘贴频道主页链接或频道ID")
-        else:
-            with st.spinner("正在反查频道信息…"):
-                r = LK.lookup(raw)
-            if r.get("ok"):
-                st.session_state["add_cid"] = r.get("channel_id", "")
-                st.session_state["add_name"] = r.get("name", "")
-                st.session_state["add_subs"] = int(r.get("subscribers") or 0)
-                if r.get("email"):
-                    st.session_state["add_email"] = r["email"]
-                try:
-                    pc = store.latest_category(r.get("channel_id") or raw)
-                except Exception:
-                    pc = ""
-                if pc:
-                    st.session_state["add_cat"] = pc
-                st.toast(f"已识别：{r.get('name','')}（粉丝 "
-                         f"{int(r.get('subscribers') or 0):,}）"
-                         + ("，邮箱已抓取" if r.get("email")
-                            else "，邮箱没抓到，请手填"))
-                st.rerun()
-            else:
-                st.warning("没抓到（检查链接是否正确 / YouTube API Key 是否已配），"
-                           "请手动填写。")
-    a1, a2 = st.columns(2)
-    cid = a1.text_input("频道ID（必填）", key="add_cid", placeholder="UC_xxx")
-    cname = a2.text_input("昵称（必填）", key="add_name")
-    b1, b2 = st.columns(2)
-    cat = b1.text_input("内容垂类", key="add_cat", placeholder="뷰티")
-    subs = b2.number_input("粉丝数", key="add_subs", min_value=0, step=1000)
-    email = st.text_input("联系邮箱", key="add_email")
-    recruiter = st.text_input("挖掘人（你的名字）", key="add_rec")
-    reuse = None
-    settle_note = ""
+    cat = st.text_input("内容垂类", key="add_cat", placeholder="뷰티")
+    month, price, reuse = "", 0, None
     if _to_ful:
-        st.markdown("— 直接进履约，补齐合作信息 —")
         m1, m2 = st.columns(2)
         month = m1.text_input("上线月份（如 2026-11）", key="add_month",
                               placeholder=NOW_MONTH)
@@ -340,87 +304,57 @@ def dlg_add():
                          horizontal=True, key="add_reuse",
                          index=["请选择", "可二次利用", "不可二次利用"].index(
                              st.session_state.get("add_reuse", "请选择")))
-        settle_note = st.text_input("结算备注（选填）", key="add_settle_note",
-                                    placeholder="如：二次利用需另付50%费用等")
-    else:
-        month = st.session_state.get("add_month", "")
-        price = st.session_state.get("add_price", 0)
     if st.button("💾 保存", type="primary", use_container_width=True):
-        if not cid.strip() or not cname.strip():
-            st.error("频道ID 和昵称为必填项")
+        if not raw.strip():
+            st.error("请先粘贴网红主页链接（昵称/粉丝数等都会自动抓）")
         elif _to_ful and not month.strip():
-            st.error("「直接进履约」必须填上线月份（如 2026-11）")
+            st.error("直接进履约必须填上线月份（如 2026-11）")
         elif _to_ful and int(price or 0) <= 0:
-            st.error("「直接进履约」请先填写报价（韩币）")
+            st.error("直接进履约请先填写报价（韩币）")
         elif _to_ful and reuse == "请选择":
-            st.error("「直接进履约」请先选择「能否二次利用」")
+            st.error("请先选择「能否二次利用」")
         else:
-            _month = month.strip() if _to_ful else ""
-            # 没点「自动识别」也没手填粉丝数时，保存前自动按频道抓一次，
-            # 避免新增后粉丝量为 0、又没法重新抓数据
-            _auto_note = ""
-            if int(subs or 0) <= 0 and (raw.strip() or cid.strip()):
-                with st.spinner("正在自动抓取频道粉丝数…"):
-                    _r = LK.lookup((raw.strip() or cid.strip()))
-                if _r.get("ok"):
-                    _newcid = (_r.get("channel_id") or "").strip()
-                    # 频道ID 不是标准 UC（比如误把主页链接/handle 填进来了），
-                    # 而这次能解析出真正的 UC 频道ID，就用它，方便后续抓播放/去重
-                    if _newcid.startswith("UC") and (
-                            not cid.strip() or not cid.strip().startswith("UC")):
-                        cid = _newcid
-                    elif not cid.strip():
-                        cid = _newcid
-                    if int(_r.get("subscribers") or 0) > 0:
-                        subs = int(_r["subscribers"])
-                    if not cname.strip() and _r.get("name"):
-                        cname = _r["name"]
-                    if not email.strip() and _r.get("email"):
-                        email = _r["email"]
-                    _auto_note = f"，已自动抓取粉丝 {subs:,}"
-                else:
-                    _auto_note = "，粉丝数自动抓取失败（可稍后在详情页点「🔄 重新抓取频道数据」）"
-            rec = {
-                "channel_id": cid.strip(), "channel_name": cname.strip(),
-                "category": cat.strip(), "subscribers": int(subs),
-                "recruiter": (recruiter.strip() or actor),
-                "email": email.strip(), "plan_month": _month,
-            }
-            if _to_ful:
-                rec["stage"] = "已确认"
-                rec["price"] = int(price or 0)
-                rec["settlement"] = ("可二次利用" if reuse == "可二次利用"
-                                     else "不可二次利用")
-                rec["settlement_note"] = (settle_note or "").strip()
-            if raw.strip().lower().startswith("http"):
-                rec["channel_url"] = raw.strip()
-            store.add_influencer(rec)
-            for _k in ("add_raw", "add_cid", "add_name", "add_cat",
-                       "add_subs", "add_email", "add_month", "add_rec",
-                       "add_price", "add_reuse", "add_settle_note", "add_mode"):
-                st.session_state.pop(_k, None)
-            _who = (recruiter.strip() or actor)
-            if _to_ful:
-                # 直接进履约：选好活动页「我的名字」并跳活动模块，落到该月履约栏
-                st.session_state["activity_recruiter"] = _who
+            with st.spinner("正在用 YouTube API 自动抓取频道信息…"):
+                r = LK.lookup(raw.strip())
+            if not r.get("ok"):
+                st.error("没抓到频道信息：请检查链接是否正确 / "
+                         "YouTube API Key 是否已配置")
+            else:
+                cid = (r.get("channel_id") or "").strip()
+                cname = (r.get("name") or "").strip()
+                subs = int(r.get("subscribers") or 0)
+                email = (r.get("email") or "").strip()
+                rec = {
+                    "channel_id": cid, "channel_name": cname,
+                    "category": cat.strip(), "subscribers": subs,
+                    "recruiter": actor, "email": email,
+                    "plan_month": month.strip() if _to_ful else "",
+                }
+                if _to_ful:
+                    rec["stage"] = "已确认"
+                    rec["price"] = int(price or 0)
+                    rec["settlement"] = ("可二次利用" if reuse == "可二次利用"
+                                         else "不可二次利用")
+                if raw.strip().lower().startswith("http"):
+                    rec["channel_url"] = raw.strip()
+                store.add_influencer(rec)
+                for _k in ("add_raw", "add_cat", "add_month", "add_price",
+                           "add_reuse", "add_mode"):
+                    st.session_state.pop(_k, None)
+                _who = actor
                 if _who:
+                    st.session_state["activity_recruiter"] = _who
                     st.query_params["rec"] = _who
-                flash("ok", f"🚀 已新增「{cname.strip()}」为 {_month} 履约中记录"
-                            f"{_auto_note}，已定位到你的活动模块，"
-                            "可继续前期准备 / 下单 / 拍摄")
+                _auto_note = f"，自动抓到粉丝 {subs:,}" if subs else ""
+                if _to_ful:
+                    flash("ok", f"🚀 已新增「{cname}」为 {month.strip()} 履约中记录"
+                                f"{_auto_note}，右栏履约列表即可看到")
+                else:
+                    # 池子记录默认排最后：用顶部搜索框直接定位到它
+                    st.session_state["act_q"] = cname or cid
+                    flash("ok", f"✅ 已新增「{cname}」到挖掘池{_auto_note}，"
+                                "搜索结果里可直接标邮件/洽谈")
                 go("activity")
-                return
-            # 进挖掘池：挖掘池按 id 升序 + 分页，新记录默认排最后一页，
-            # 不筛就会「像没加一样」——锁定到该频道 + 重置筛选/页码，保证加完立刻看得见
-            _lock_cid = cid.strip()
-            st.session_state["dig_q"] = _lock_cid
-            st.session_state["dig_cat"] = "全部垂类"
-            st.session_state["dig_rec"] = "全部挖掘人"
-            st.session_state["dig_status"] = "全部"
-            st.session_state["dig_page"] = 1
-            flash("ok", f"✅ 已新增「{cname.strip()}」到挖掘池{_auto_note}，"
-                        "当前列表已定位到该频道，可继续标记邮件/洽谈")
-            go("dig")
 
 
 def _import_template_bytes() -> bytes:
@@ -651,279 +585,6 @@ def product_import_panel():
             st.rerun()
 
 
-def _fix_zero_subscribers():
-    """补频道粉丝数：找出粉丝为0的记录，从 YouTube 主页抓取真实粉丝数写回"""
-    zero = [p["id"] for p in store.list_pool()
-            if (p.get("followers") or 0) == 0]
-    if not zero:
-        st.toast("没有粉丝数为 0 的记录，无需补充")
-        return
-    if not YT.get_key():
-        st.warning("未配置 YOUTUBE_API_KEY：无法抓取 YouTube 频道数据。"
-                   "请在 Streamlit Cloud → Settings → Secrets 添加后重试")
-        return
-    with st.spinner(f"正在从 YouTube 抓取 {len(zero)} 个频道的粉丝数…"):
-        n = store.sync_yt_subscribers(zero)
-    if n:
-        st.toast(f"已补充 {n} 个频道的粉丝数（其余频道可能未公开或链接无效）")
-    else:
-        st.warning("未能抓到任何粉丝数：请确认已配置 YOUTUBE_API_KEY，"
-                   "且这些频道的粉丝数在 YouTube 上公开可见")
-
-
-def page_dig():
-    render_nav()
-    _render_flash()  # 显示上一步操作提示（如「新增网红」成功定位）
-    h1, h2, h3 = st.columns([4, 1, 1])
-    with h1:
-        st.markdown(T.header("挖掘模块",
-                             "挖掘站「已发邮件」自动入池；点右上「同步挖掘站」"
-                             "把粉丝量等基础信息刷进宜搭"),
-                    unsafe_allow_html=True)
-    with h2:
-        st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
-        if st.button("🔄 同步挖掘站", key="btn_sync_dig", use_container_width=True,
-                     help="把挖掘站基础信息刷进宜搭；粉丝量以挖掘站最新值覆盖更新，"
-                          "挖掘人以挖掘站认领人为准覆盖对齐，"
-                          "邮箱仅空缺时补齐，不覆盖已有值"):
-            st.session_state["dig_sync_ts"] = 0
-            st.session_state["dig_force"] = True
-            st.rerun()
-    with h3:
-        st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
-        if _is_data_owner():
-            if st.button("📡 补频道粉丝数", key="btn_fix_subs",
-                         use_container_width=True,
-                         help="对粉丝数为0的记录，从 YouTube 频道主页抓取真实粉丝数"
-                              "写回宜搭（负责人专属）"):
-                _fix_zero_subscribers()
-        else:
-            st.markdown('<div style="height:38px"></div>',
-                        unsafe_allow_html=True)
-    if getattr(store, "sync_from_discovery", None) and \
-            time.time() - st.session_state.get("dig_sync_ts", 0) > 300:
-        force = st.session_state.pop("dig_force", False)
-        bar = st.progress(0, text="正在同步挖掘站数据…") if force else None
-
-        def _cb(i, n):
-            if bar:
-                bar.progress(int(i * 100 / max(n, 1)),
-                             text=f"正在把粉丝量等基础信息写进宜搭 {i}/{n}")
-
-        with st.spinner("正在与挖掘站双向同步…"):
-            res = store.sync_from_discovery(force=force)
-            back = store.push_back_introduced(force=force) \
-                if getattr(store, "push_back_introduced", None) else 0
-            basic = store.sync_basic_info(force=force, progress=_cb,
-                                          limit=0 if force else 30) \
-                if getattr(store, "sync_basic_info", None) \
-                else {"updated": 0, "emails_filled": 0}
-        if bar:
-            bar.empty()
-        st.session_state["dig_sync_ts"] = time.time()
-        if res["added"] or res["patched"] or back or basic["updated"]:
-            st.toast(f"已同步挖掘站：新增 {res['added']} 位、补信息 {res['patched']} 位"
-                     f"、回流已引入 {back} 位"
-                     + (f"、基础信息同步 {basic['updated']} 位"
-                        if basic["updated"] else "")
-                     + (f"（其中补邮箱 {basic['emails_filled']} 位）"
-                        if basic.get("emails_filled") else ""))
-    pool = get_lists()["pool"]
-
-    # 我是谁：身份在首页统一选定，这里只读。
-    # 挖掘池里点「发邮件 / 洽谈中」时，据此把归属覆盖成当前操作人。
-    _dig_actor = _current_actor()
-    if not _dig_actor:
-        st.info("还没选身份：点「发邮件 / 洽谈中」会不知道归属给谁。")
-        if st.button("🏠 去首页选身份", key="dig_pick_actor"):
-            go("home")
-
-    c1, c2, c3, c4, c5, c6 = st.columns([2.2, 1.1, 1.1, 1.9, 1.1, 1.1])
-    q = c1.text_input("搜索昵称 / 频道ID", key="dig_q", placeholder="🔍 输入关键词")
-    cats = sorted({p.get("category") for p in pool if p.get("category")})
-    cat = c2.selectbox("内容垂类", ["全部垂类"] + cats, key="dig_cat")
-    recs_data = sorted({p.get("recruiter") for p in pool if p.get("recruiter")})
-    roster_d = R.get_members()
-    recs = list(roster_d) + [n for n in recs_data if not R.match_name(n, roster_d)]
-    rec = c3.selectbox("挖掘人", ["全部挖掘人"] + recs, key="dig_rec")
-    status = c4.pills("状态", ["全部", "未发邮件", "已发邮件", "洽谈中"],
-                      default="全部", key="dig_status")
-    with c5:
-        st.markdown('<div style="height:26px"></div>', unsafe_allow_html=True)
-        if st.button("📥 批量导入", use_container_width=True, key="btn_import"):
-            dlg_import()
-    with c6:
-        st.markdown('<div style="height:26px"></div>', unsafe_allow_html=True)
-        if st.button("➕ 新增", type="primary", use_container_width=True,
-                     key="btn_add"):
-            dlg_add()
-
-    rows = pool
-    if q.strip():
-        kw = q.strip().lower()
-        rows = [p for p in rows if kw in (p.get("name") or "").lower()
-                or kw in (p.get("id") or "").lower()]
-    if cat != "全部垂类":
-        rows = [p for p in rows if p.get("category") == cat]
-    if rec != "全部挖掘人":
-        rows = [p for p in rows
-                if (p.get("recruiter") or "") == rec
-                or R.match_name(p.get("recruiter"), [rec]) == rec]
-    if status == "未发邮件":
-        rows = [p for p in rows if not p.get("emailed")]
-    elif status == "已发邮件":
-        rows = [p for p in rows if p.get("emailed")
-                and (p.get("stage") or "") in ("", "已发邮件")]
-    elif status == "洽谈中":
-        rows = [p for p in rows if (p.get("stage") or "") == "洽谈中"]
-
-    PAGE = 20
-    total = len(rows)
-    pages = max(1, (total + PAGE - 1) // PAGE)
-    cur = min(st.session_state.get("dig_page", 1), pages)
-    st.session_state.dig_page = cur
-
-    if not rows:
-        st.markdown(T.empty_hint("没有符合条件的网红，点右上「新增」或「批量导入」开始"),
-                    unsafe_allow_html=True)
-    else:
-        trows = []
-        mark_actions = []  # [(inf_id, act)]，与 #mark= 链接同序
-        for p in rows[(cur - 1) * PAGE: cur * PAGE]:
-            # 昵称 → 可点进 YouTube 主页
-            url = (p.get("url") or "").strip()
-            pid = (p.get("id") or "").strip()
-            if not url and pid.startswith("UC"):
-                url = f"https://www.youtube.com/channel/{pid}"
-            elif not url and pid.startswith("@"):
-                url = f"https://www.youtube.com/{pid}"
-            if url:
-                name_cell = (f'<a class="nl" title="打开YouTube主页" '
-                             f'data-nav="#open={quote(url, safe="")}">'
-                             f'{esc(p.get("name") or pid)}</a>')
-            else:
-                name_cell = f'<b>{esc(p.get("name") or pid)}</b>'
-
-            if not p.get("emailed"):
-                st_cell = (f'<a class="act act-y" data-nav="#mark={len(mark_actions)}">'
-                           f'标记已发邮件</a>')
-                mark_actions.append((p["id"], "mail"))
-            elif (p.get("stage") or "") in ("", "已发邮件"):
-                st_cell = (f'<a class="act act-b" data-nav="#mark={len(mark_actions)}">'
-                           f'标记洽谈中</a>')
-                mark_actions.append((p["id"], "neg"))
-                st_cell += (f' <a class="act act-u" title="取消「已发邮件」标记" '
-                            f'data-nav="#mark={len(mark_actions)}">↩ 取消</a>')
-                mark_actions.append((p["id"], "unmail"))
-            elif p.get("stage") == "洽谈中":
-                st_cell = T.badge("洽谈中")
-                st_cell += (f' <a class="act act-u" title="取消「洽谈中」，退回已发邮件" '
-                            f'data-nav="#mark={len(mark_actions)}">↩ 取消</a>')
-                mark_actions.append((p["id"], "unneg"))
-            else:
-                st_cell = T.badge("已流入活动")
-            _recr_txt = esc(p.get("recruiter") or "-")
-            _recr_cell = (
-                f'{_recr_txt} <a class="act act-u" title="更改挖掘人（覆盖该频道负责人）" '
-                f'data-nav="#mark={len(mark_actions)}">✏️ 改</a>')
-            mark_actions.append((p["id"], "rec"))
-            trows.append([
-                name_cell,
-                esc(" · ".join(
-                    t for t in ((p.get("category") or "").strip(),
-                                (p.get("sales_category") or "").strip())
-                    if t) or "-"),
-                f'<span class="num">{p.get("followers", 0):,}</span>',
-                _recr_cell,
-                f'<span style="color:#86868b">{esc(p.get("email") or "-")}</span>',
-                st_cell,
-            ])
-        T.component_html(
-            T.table(["昵称", "垂类", "粉丝数", "挖掘人", "邮箱", "操作"],
-                    trows, wrap=False),
-            height=68 + len(trows) * 38)
-        # 紧跟 iframe 的隐藏点击靶：JS 会隐藏它们，点表格里的标记链接
-        # 时"按下"对应按钮 → 轻量 rerun（不整页跳转，消除点击卡顿）
-        def _mark_cb(iid, act, actor=""):
-            if act == "mail":
-                store.mark_emailed(iid, actor)
-                st.toast("已标记「已发邮件」，归属已记为当前操作人")
-            elif act == "neg":
-                store.mark_negotiating(iid, actor)
-                st.toast("已标记「洽谈中」，归属已记为当前操作人")
-            elif act == "unmail":
-                store.unmark_emailed(iid)
-                st.toast("已取消「已发邮件」标记，回到未触达状态")
-            elif act == "unneg":
-                store.unmark_negotiating(iid)
-                st.toast("已取消「洽谈中」，退回已发邮件状态")
-            elif act == "rec":
-                # 只打开下方「改挖掘人」内联编辑框，不在回调里写库
-                st.session_state["_rec_cid"] = iid
-                st.session_state["_rec_open"] = True
-
-        for i, (iid, act) in enumerate(mark_actions):
-            st.button(f"mark{i}", key=f"digmark{i}",
-                      on_click=_mark_cb, args=(iid, act, _dig_actor))
-
-        # —— 改挖掘人：内联编辑框（非 iframe、非 dialog，交互最稳）——
-        if st.session_state.get("_rec_open") and st.session_state.get("_rec_cid"):
-            _rcid = st.session_state["_rec_cid"]
-            _card = next((x for x in pool if x.get("id") == _rcid), None)
-            _cur = (_card or {}).get("recruiter") or ""
-            _cnm = (_card or {}).get("name") or _rcid
-            st.markdown(
-                '<div style="border:1px solid #e6c9d3;background:#fbf5f7;'
-                'border-radius:12px;padding:12px 14px;margin:10px 0">',
-                unsafe_allow_html=True)
-            st.markdown(f"**✏️ 更改挖掘人** · {_cnm}　"
-                        f'<span style="color:#86868b;font-size:12.5px">'
-                        f'（当前：{esc(_cur or "-")}）</span>',
-                        unsafe_allow_html=True)
-            st.caption("把该频道（含它所有月份合作记录）的挖掘人 / 负责人覆盖为新名字。")
-            _names_all = sorted(set(R.get_members())
-                                | ({_cur} if _cur else set()))
-            r1, r2, r3, r4 = st.columns([2, 2, 1, 1])
-            with r1:
-                _rsel = st.selectbox("从名单选择", ["（请选择）"] + _names_all,
-                                     key="rec_sel")
-            with r2:
-                _rman = st.text_input("或直接输入新名字", key="rec_manual")
-            _newr = _rman.strip() or (_rsel if _rsel != "（请选择）" else "")
-            with r3:
-                if st.button("💾 保存", type="primary", use_container_width=True,
-                             key="rec_save"):
-                    if not _newr:
-                        st.warning("先选一个名字或手动输入")
-                    else:
-                        store.set_recruiter(_rcid, _newr)
-                        for _k in ("_rec_cid", "_rec_open", "rec_sel", "rec_manual"):
-                            st.session_state.pop(_k, None)
-                        flash("ok", f"✅ 已把「{_cnm}」的挖掘人改为 {esc(_newr)}")
-                        st.rerun()
-            with r4:
-                if st.button("取消", use_container_width=True, key="rec_cancel"):
-                    for _k in ("_rec_cid", "_rec_open", "rec_sel", "rec_manual"):
-                        st.session_state.pop(_k, None)
-                    st.rerun()
-            st.markdown('</div>', unsafe_allow_html=True)
-
-    p1, p2, p3 = st.columns([1, 3, 1])
-    with p1:
-        if st.button("‹ 上一页", disabled=cur <= 1, key="pg_prev",
-                     use_container_width=True):
-            st.session_state.dig_page = cur - 1
-            st.rerun()
-    p2.markdown(f'<div style="text-align:center;color:#86868b;font-size:12px;'
-                f'font-weight:600;padding-top:6px">第 {cur} / {pages} 页 · '
-                f'共 {total} 位</div>', unsafe_allow_html=True)
-    with p3:
-        if st.button("下一页 ›", disabled=cur >= pages, key="pg_next",
-                     use_container_width=True):
-            st.session_state.dig_page = cur + 1
-            st.rerun()
-
-
 # ============================ 活动模块 ============================
 def _current_node(c):
     if c["is_closed"]:
@@ -1100,40 +761,37 @@ def page_activity():
             changed = []
         for nm in changed:
             st.toast(f"🔄 审核状态已更新：{nm}")
-    h1, h2 = st.columns([5, 1])
-    with h1:
-        st.markdown(T.header("活动模块", "管理你挖掘的网红（身份在首页选定）"),
-                    unsafe_allow_html=True)
-    with h2:
-        st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
-        if st.button("🔄 刷新数据", key="btn_refresh_act",
-                     use_container_width=True):
-            # 手动强制刷新：同时清 UI 缓存(@st.cache_data) 和底层 store 缓存
-            # (会顶高写代次→_cache_key 变→列表重算)，并把审核同步节流归零，
-            # 下次渲染再顺带直查一次审核状态。
-            with st.spinner("正在重新拉取最新数据…"):
-                _hard_refresh()
-            st.session_state["act_sync_ts"] = 0
-            flash("ok", "已重新拉取最新数据。")
-            st.rerun()
-        _fi_open = st.session_state.get("flow_import_open", False)
-        _pi_open = st.session_state.get("product_import_open", False)
-        if st.button("✕ 收起导入面板" if _fi_open else " 流程导入",
-                     key="btn_flow_import", use_container_width=True):
-            st.session_state["flow_import_open"] = not _fi_open
-            st.session_state["product_import_open"] = False
-            st.rerun()
-        if st.button("✕ 收起选品导入" if _pi_open else "🛒 选品清单导入",
-                     key="btn_product_import", use_container_width=True):
-            st.session_state["product_import_open"] = not _pi_open
-            st.session_state["flow_import_open"] = False
-            st.rerun()
-        if st.button(" 导出全量数据", key="btn_export_all",
-                     use_container_width=True):
-            _export_all_data()
-        if st.button("➕ 新增网红", key="btn_add_act",
-                     use_container_width=True):
-            dlg_add()
+    # ---- 顶部工具栏：全局搜索 + 常用操作横排一行（取代旧标题+竖排5按钮） ----
+    tb = st.columns([2.8, 0.9, 0.8, 0.9, 0.9, 0.7])
+    q = tb[0].text_input(
+        "搜网红", key="act_q", label_visibility="collapsed",
+        placeholder="🔍 搜网红：昵称 / 频道ID / 邮箱，池子+洽谈+履约全搜，"
+                    "搜到可直接标邮件 / 标洽谈 / 打开卡片")
+    if tb[1].button("➕ 新增网红", key="btn_add_act", use_container_width=True):
+        dlg_add()
+    if tb[2].button("🔄 刷新", key="btn_refresh_act", use_container_width=True):
+        # 手动强制刷新：同时清 UI 缓存(@st.cache_data) 和底层 store 缓存
+        # (会顶高写代次→_cache_key 变→列表重算)，并把审核同步节流归零，
+        # 下次渲染再顺带直查一次审核状态。
+        with st.spinner("正在重新拉取最新数据…"):
+            _hard_refresh()
+        st.session_state["act_sync_ts"] = 0
+        flash("ok", "已重新拉取最新数据。")
+        st.rerun()
+    _fi_open = st.session_state.get("flow_import_open", False)
+    _pi_open = st.session_state.get("product_import_open", False)
+    if tb[3].button("✕ 收起流程导入" if _fi_open else "📥 流程导入",
+                    key="btn_flow_import", use_container_width=True):
+        st.session_state["flow_import_open"] = not _fi_open
+        st.session_state["product_import_open"] = False
+        st.rerun()
+    if tb[4].button("✕ 收起选品导入" if _pi_open else "🛒 选品导入",
+                    key="btn_product_import", use_container_width=True):
+        st.session_state["product_import_open"] = not _pi_open
+        st.session_state["flow_import_open"] = False
+        st.rerun()
+    if tb[5].button("⬇ 导出", key="btn_export_all", use_container_width=True):
+        _export_all_data()
     if st.session_state.get("flow_import_open"):
         flow_import_panel()
     if st.session_state.get("product_import_open"):
@@ -1156,6 +814,53 @@ def page_activity():
             go("home")
         return
     _L = get_lists()
+
+    # ---- 🔍 全局搜索结果：池子可直接标邮件/标洽谈，合作记录直接打开卡片 ----
+    # 旧流程「挖掘搜名字→标洽谈→进系统→流入履约」四步跳转，收敛到这一处。
+    _q = (q or "").strip().lower()
+    if _q:
+        st.markdown(T.sub(f"🔍 搜索结果：{esc(_q)}"), unsafe_allow_html=True)
+        _hits_pool = [p for p in _L["pool"]
+                      if _q in " ".join(str(p.get(k) or "") for k in
+                                        ("name", "channel_id", "email",
+                                         "channel_url")).lower()]
+        _hits_col = [c for c in (_L["negotiating"] + _L["fulfilling"])
+                     if _q in " ".join(str(c.get(k) or "") for k in
+                                       ("name", "channel_id", "email")).lower()]
+        if not _hits_pool and not _hits_col:
+            st.info("没搜到匹配的网红（昵称 / 频道ID / 邮箱任一命中即可）。")
+        for p in _hits_pool[:15]:
+            _cc, _b1, _b2 = st.columns([3, 1, 1])
+            _cc.markdown(
+                f'**{esc(p.get("name") or "?")}** '
+                f'<span style="color:#86868b">· 挖掘池 · '
+                f'{esc(p.get("category") or "-")} · '
+                f'{int(p.get("followers") or 0):,} 粉丝 · '
+                f'{esc(p.get("status") or "未触达")}</span>',
+                unsafe_allow_html=True)
+            if _b1.button("✉ 发邮件", key=f"sqm_{p['id']}",
+                          use_container_width=True):
+                store.mark_emailed(p["id"], filter_by)
+                flash("ok", f"已标记「已发邮件」：{p.get('name')}")
+                st.rerun()
+            if _b2.button("💬 标洽谈", key=f"sqn_{p['id']}", type="primary",
+                          use_container_width=True):
+                store.mark_negotiating(p["id"], filter_by)
+                flash("ok", f"已标记「洽谈中」：{p.get('name')}，"
+                            "左栏即可确认合作")
+                st.rerun()
+        for c in _hits_col[:15]:
+            _cc, _b1 = st.columns([3, 1])
+            _cc.markdown(
+                f'**{esc(c["name"])}** <span style="color:#86868b">· '
+                f'{"履约中 " + esc(c.get("plan_month") or "-") if c.get("plan_month") else "洽谈中"}'
+                f'{" · ✅已闭环" if c.get("is_closed") else ""}</span>',
+                unsafe_allow_html=True)
+            if _b1.button("打开卡片", key=f"sqd_{c['collab_id']}",
+                          use_container_width=True):
+                go("detail", collab_id=c["collab_id"])
+        st.divider()
+
     # 身份 + 统计卡同一行横向铺满：左1/4放身份，右3/4放三张统计卡
     name_col, stats_col = st.columns([1, 3])
     with name_col:
@@ -1186,12 +891,78 @@ def page_activity():
             ("✅ 已闭环", len(closed), "c-green"),
         ]), unsafe_allow_html=True)
 
+    # ---- 🗓 我的日程日历：本月「初稿交付 / 视频上传」节点，原生网格不压字 ----
+    _CAL_NODES = ("初稿交付", "视频上传")
+    _CAL_TAG = {"初稿交付": "初稿", "视频上传": "上传"}
+    _CAL_COLOR = {"初稿交付": "#c2507a", "视频上传": "#3f9ec9"}
+    cal_h, cal_c1, cal_c2 = st.columns([2.2, 1.2, 1.6])
+    cal_h.markdown(T.sub("🗓 我的日程日历"), unsafe_allow_html=True)
+    _today = datetime.now()
+    _months = sorted({c["plan_month"] for c in fuls
+                      if c.get("plan_month")}) or [_today.strftime("%Y-%m")]
+    _cur_m = _today.strftime("%Y-%m")
+    _cal_m = cal_c1.selectbox(
+        "月份", _months, key="act_cal_month", label_visibility="collapsed",
+        index=_months.index(_cur_m) if _cur_m in _months else len(_months) - 1)
+    _cal_all = cal_c2.checkbox("看全部对接人", key="act_cal_all")
+    _cal_src = (_L["negotiating"] + _L["fulfilling"]) if _cal_all \
+        else (negs + fuls)
+    _events = {}
+    for c in _cal_src:
+        for m in c.get("timeline") or []:
+            cn = str(m.get("cn") or "").strip()
+            if cn not in _CAL_NODES:
+                continue
+            d = TL.due_date(m)
+            if d and d.startswith(_cal_m):
+                _events.setdefault(d, []).append(
+                    (cn, c["name"], c.get("recruiter") or "-"))
+    import calendar as _calmod
+    _weeks = _calmod.Calendar(firstweekday=0).monthdatescalendar(
+        int(_cal_m[:4]), int(_cal_m[5:7]))
+    for _c, _w in zip(st.columns(7), ("一", "二", "三", "四", "五", "六", "日")):
+        _c.markdown(f'<div style="text-align:center;font-size:13px;font-weight:700;'
+                    f'color:#86868b;padding:2px 0 4px">{_w}</div>',
+                    unsafe_allow_html=True)
+    for _wk in _weeks:
+        _maxn = max(len(_events.get(d.strftime("%Y-%m-%d"), [])) for d in _wk)
+        _cellh = max(96, 40 + _maxn * 46)
+        for _col, _d in zip(st.columns(7), _wk):
+            _ds = _d.strftime("%Y-%m-%d")
+            _out = (_d.month != int(_cal_m[5:7]))
+            _ist = (_ds == _today.strftime("%Y-%m-%d"))
+            _bg = "#fffbe8" if _ist else ("#fbfbfd" if _out else "#ffffff")
+            _bd = "#f0c36d" if _ist else "#e8e8ed"
+            _chips = ""
+            for _node, _nm, _rc in _events.get(_ds, []):
+                _ncol = _CAL_COLOR[_node]
+                _chips += (
+                    f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}" '
+                    f'style="border-left:4px solid {_ncol};background:#f7f7fa;'
+                    f'border-radius:6px;padding:2px 6px;margin-top:4px;'
+                    f'white-space:nowrap;overflow:hidden;text-overflow:ellipsis">'
+                    f'<span style="font-size:12px;color:{_ncol};font-weight:700">'
+                    f'{_CAL_TAG[_node]}</span> '
+                    f'<span style="font-size:13px;font-weight:700">{esc(_nm)}'
+                    f'</span></div>')
+            _col.markdown(
+                f'<div style="background:{_bg};border:1px solid {_bd};'
+                f'border-radius:10px;padding:5px 7px;height:{_cellh}px;'
+                f'overflow:hidden;{"opacity:.45;" if _out else ""}">'
+                f'<div style="font-size:15px;font-weight:800;'
+                f'{"color:#b8860b" if _ist else "#1d1d1f"}">{_d.day}</div>'
+                f'{_chips}</div>', unsafe_allow_html=True)
+    if not _events:
+        st.caption("本月没有「初稿交付 / 视频上传」日程：在卡片详情 → 日程 里"
+                   "日历点选日期后，会自动出现在这里。")
+
     left, right = st.columns([1, 2])
 
     with left:
         st.markdown(T.sub("💬 洽谈中"), unsafe_allow_html=True)
         if not negs:
-            st.markdown(T.empty_hint("暂无洽谈中网红，去挖掘模块标记「洽谈中」即可流入"),
+            st.markdown(T.empty_hint("暂无洽谈中网红：用顶部搜索框搜到网红，"
+                                     "点「💬 标洽谈」即可流入这里"),
                         unsafe_allow_html=True)
         for c in negs:
             cid = c["collab_id"]
@@ -1204,6 +975,27 @@ def page_activity():
                     f"**{c['name']}** · {esc(_cat_txt or '-')} · "
                     f"{c.get('followers', 0):,} 粉丝",
                     key=f"neg_exp_{cid}"):
+                # ✉️ 一键合作邮件 + ▶️ 打开频道：不用再去邮箱/YouTube 手动找
+                _em = (c.get("email") or "").strip()
+                _ec1, _ec2 = st.columns(2)
+                if _em:
+                    _subj = quote(f"[AliExpress] {c['name']} 콜라보 제안 · "
+                                  f"{NOW_MONTH}")
+                    _body = quote(f"안녕하세요 {c['name']}님!\n\n"
+                                  f"AliExpress Korea {filter_by}입니다.\n"
+                                  "콜라보 관련하여 문의드립니다 :)\n\n— ")
+                    _ec1.link_button(
+                        "✉️ 发合作邮件",
+                        f"mailto:{quote(_em, safe='')}?subject={_subj}"
+                        f"&body={_body}", use_container_width=True,
+                        help="打开你电脑的邮件客户端，收件人/主题/开头已预填")
+                else:
+                    _ec1.link_button("✉️ 发合作邮件", "#", disabled=True,
+                                     use_container_width=True,
+                                     help="该网红还没登记邮箱")
+                if c.get("channel_url"):
+                    _ec2.link_button("▶️ 打开频道", c["channel_url"],
+                                     use_container_width=True)
                 month = st.text_input("上线月份", NOW_MONTH, key=f"m_{cid}")
                 price = st.number_input("报价（韩币）", min_value=0,
                                         step=10000,
@@ -1221,6 +1013,11 @@ def page_activity():
                                      value=c.get("settlement_note") or "",
                                      key=f"sn_{cid}",
                                      placeholder="如：二次利用需另付50%费用等补充说明")
+                _d1, _d2 = st.columns(2)
+                _dd1 = _d1.date_input("初稿交付日（日历点选，可留空）",
+                                      value=None, key=f"dd1_{cid}")
+                _dd2 = _d2.date_input("视频上传日（日历点选，可留空）",
+                                      value=None, key=f"dd2_{cid}")
                 if st.button("确认合作", key=f"ok_{cid}", type="primary",
                              use_container_width=True):
                     _miss = []
@@ -1238,6 +1035,19 @@ def page_activity():
                             store.confirm_collab(cid, month, price,
                                                  reusable=(reuse == "可二次利用"),
                                                  settle_note=note)
+                            # 日历点选的两个日期直接写进日程节点
+                            # → 活动页「我的日程日历」立即可见，不用再手填
+                            if _dd1 or _dd2:
+                                _rows = TL.normalize(c.get("timeline")) \
+                                    or TL.default_rows()
+                                _set = {"初稿交付": _dd1, "视频上传": _dd2}
+                                for _m in _rows:
+                                    _cn = str(_m.get("cn") or "").strip()
+                                    if _cn in _set and _set[_cn]:
+                                        _iso = _set[_cn].isoformat()
+                                        _m["from"] = _iso
+                                        _m["to"] = _iso
+                                store.update_timeline(cid, _rows)
                             seen = _hard_refresh(expect_cid=cid)
                         st.session_state["act_sync_ts"] = 0
                         if seen:
@@ -1343,8 +1153,13 @@ def _edit_info_form(cid, c):
                                    value=c.get("channel_url") or "", key="ed_curl")
             grp_v = e5.text_input("群链接",
                                   value=c.get("group_link") or "", key="ed_grp")
-            dl_v = e6.text_input("交稿截止（YYYY-MM-DD）",
-                                 value=c.get("submit_deadline") or "", key="ed_dl")
+            _dl0 = norm_date(c.get("submit_deadline") or "")
+            try:
+                _dl_val = datetime.fromisoformat(_dl0).date() if _dl0 else None
+            except ValueError:
+                _dl_val = None
+            dl_v = e6.date_input("交稿截止（日历点选）", value=_dl_val,
+                                 key="ed_dl")
             notes_v = st.text_input("备注", value=c.get("notes") or "", key="ed_notes")
             e7, e8 = st.columns(2)
             settle_v = e7.radio("能否二次利用",
@@ -1363,10 +1178,7 @@ def _edit_info_form(cid, c):
                 if month_s and not re.match(r"^\d{4}-\d{2}$", month_s):
                     st.error("上线月份格式无法识别，请用 2026-09 或 9月 这样的写法")
                     return
-                dl_s = norm_date(dl_v)
-                if dl_s and not re.match(r"^\d{4}-\d{2}-\d{2}$", dl_s):
-                    st.error("交稿截止格式无法识别，请用 2026-09-21 这样的写法")
-                    return
+                dl_s = dl_v.isoformat() if dl_v else ""
                 store.update_info(cid, {
                     "price": price_v, "plan_month": month_s,
                     "email": email_v, "channel_url": curl_v,
@@ -1420,9 +1232,8 @@ def _tl_draft(cid, c):
 def _timeline_editor(cid, c):
     """全宽编辑区：一行一个节点（韩语 / 中文 / 日期 / 备注 / 완료 / 删除）"""
     draft = _tl_draft(cid, c)
-    st.caption("日期支持 12/20、11/23~11/25、2026-12-20、12월 20일 等写法；"
-               "不写年份时按上线月份补年（12 月档期里的 11/23 = 今年 11/23），"
-               "没有上线月份才按今天顺延。勾 완료 后该节点不再进 T-1 天钉钉提醒。")
+    st.caption("日期全部**日历点选**（点一次＝单日；点两次＝起止区间，如 11/23~11/25）。"
+               "勾 완료 后该节点不再进 T-1 天钉钉提醒。")
     removed = []
     for i, m in enumerate(draft):
         uid = m["_uid"]
@@ -1431,8 +1242,14 @@ def _timeline_editor(cid, c):
                            key=f"tlk_{cid}_{uid}", placeholder="가편본 전달")
         cn = r2.text_input("中文", value=m.get("cn") or "",
                            key=f"tlc_{cid}_{uid}", placeholder="初稿交付")
-        dt = r3.text_input("日期", value=TL.format_span(m) if m.get("from") else "",
-                           key=f"tld_{cid}_{uid}", placeholder="12/20 或 11/23~11/25")
+        _f0, _t0 = m.get("from") or "", m.get("to") or ""
+        try:
+            _val = ((datetime.fromisoformat(_f0).date(),
+                     datetime.fromisoformat(_t0 or _f0).date())
+                    if _f0 else None)
+        except ValueError:
+            _val = None
+        dtv = r3.date_input("日期", value=_val, key=f"tld_{cid}_{uid}")
         note = r4.text_input("备注", value=m.get("note") or "",
                              key=f"tln_{cid}_{uid}", placeholder="전달 예정")
         done = r5.checkbox("완료", value=bool(m.get("done")),
@@ -1441,7 +1258,9 @@ def _timeline_editor(cid, c):
             removed.append(uid)
         m.update({"ko": ko.strip(), "cn": cn.strip(), "note": note.strip(),
                   "done": bool(done)})
-        m["_span_raw"] = dt.strip()
+        m["_span_raw"] = "" if not dtv else (
+            f"{dtv[0].isoformat()}~{dtv[1].isoformat()}"
+            if isinstance(dtv, tuple) else dtv.isoformat())
     if removed:
         st.session_state[f"tl_draft_{cid}"] = [m for m in draft
                                                if m["_uid"] not in removed]
@@ -1532,7 +1351,7 @@ def _timeline_copy_panel(cid, c, ms):
 
 def page_detail(collab_id):
     _from = st.session_state.get("detail_from", "activity")
-    _back_labels = {"activity": "⬅ 返回活动", "dig": "⬅ 返回挖掘",
+    _back_labels = {"activity": "⬅ 返回活动",
                     "analysis": "⬅ 返回分析", "home": "⬅ 返回首页"}
     # 工具栏式：返回/首页靠左，编辑靠右，中间留白作为分隔 → 对称不局促
     b1, b2, _mid, b3 = st.columns([1.2, 1.0, 3.6, 1.4])
@@ -1725,13 +1544,42 @@ def page_detail(collab_id):
     sel = st.session_state.setdefault("detail_steps", {}) \
         .get(collab_id, cur_default)
     sel = max(0, min(sel, len(steps) - 1))
-    T.component_html(T.steps_bar(steps, selected=sel, nav_id=collab_id),
-                     height=68)
-    # 紧跟流程条的 8 个原生按钮：iframe JS 会隐藏它们，并在点节点时"按下"对应按钮
-    # → 轻量 rerun，不整页刷新
-    for i, (label, _state) in enumerate(steps):
-        st.button(label, key=f"stepnav{i}",
-                  on_click=_set_detail_step, args=(collab_id, i))
+
+    # ---- ⚡ 4 步速查：日常只盯 发Guide / GMC校验 / 提交审核 / 闭环 ----
+    # 前两个点了直接切换状态；后两个点了跳到对应步骤的操作区（常驻显示）。
+    _gd, _gmc = bool(branches.get("guideline")), bool(branches.get("gmc"))
+    _sub = bool(c["video_url"]) or rs in ("已通过", "复审通过")
+    _cls = bool(c["is_closed"])
+    _q1, _q2, _q3, _q4 = st.columns(4)
+    _q1.button("✅ 已发 Guide" if _gd else "⬜ 发 Guide",
+               key=f"qk_guide_{collab_id}", use_container_width=True,
+               type="secondary" if _gd else "primary",
+               on_click=store.set_branch,
+               args=(collab_id, "guideline", not _gd))
+    _q2.button("✅ GMC 已过" if _gmc else "⬜ GMC 校验",
+               key=f"qk_gmc_{collab_id}", use_container_width=True,
+               type="secondary" if _gmc else "primary",
+               on_click=store.set_branch,
+               args=(collab_id, "gmc", not _gmc))
+    _q3.button(("✅ 审核通过" if rs in ("已通过", "复审通过")
+                else "⏳ 审核中…" if _sub else "⬜ 提交审核"),
+               key=f"qk_sub_{collab_id}", use_container_width=True,
+               type="secondary" if _sub else "primary",
+               on_click=_set_detail_step,
+               args=(collab_id, 6 if _sub else 5))
+    _q4.button("✅ 已闭环" if _cls else "⬜ 闭环",
+               key=f"qk_cls_{collab_id}", use_container_width=True,
+               type="secondary" if _cls else "primary", disabled=_cls,
+               on_click=_set_detail_step, args=(collab_id, 7))
+
+    with st.expander("🧭 完整进度（8 步流程条）", expanded=False):
+        T.component_html(T.steps_bar(steps, selected=sel, nav_id=collab_id),
+                         height=68)
+        # 紧跟流程条的 8 个原生按钮：iframe JS 会隐藏它们，并在点节点时"按下"
+        # 对应按钮 → 轻量 rerun，不整页刷新
+        for i, (label, _state) in enumerate(steps):
+            st.button(label, key=f"stepnav{i}",
+                      on_click=_set_detail_step, args=(collab_id, i))
 
     _render_actions(collab_id, c, sel)
     _render_danger_zone(collab_id, c, sel, steps)
@@ -1802,12 +1650,12 @@ def _render_danger_zone(cid, c, sel, steps):
             _confirm_btn(
                 "backpool", "🔙 流回挖掘库", "确认流回挖掘库？合作进度清空",
                 lambda: (store.back_to_pool(cid), st.toast("已流回挖掘库"),
-                         go("dig")), danger=True)
+                         go("activity")), danger=True)
         with c3:
             _confirm_btn(
                 "remove", "🗑 淘汰网红", "确认淘汰？从挖掘库彻底移除",
                 lambda: (store.remove_influencer(cid), st.toast("已淘汰该网红"),
-                         go("dig")), danger=True)
+                         go("activity")), danger=True)
         st.divider()
         # 3) 彻底删除记录（真删除，不可恢复，单独一行强调风险）
         month = c.get("plan_month") or ""
@@ -3471,7 +3319,7 @@ if _qp.get("detail"):
         del st.query_params["step"]
     _frm = _qp.get("from") or ""
     st.session_state["detail_from"] = (
-        _frm if _frm in ("activity", "dig", "analysis", "home")
+        _frm if _frm in ("activity", "analysis", "home")
         else st.session_state.get("page", "home"))
     if _qp.get("from"):
         del st.query_params["from"]
@@ -3481,21 +3329,19 @@ elif _qp.get("act") == "neg" and _qp.get("id"):
     del st.query_params["act"]
     del st.query_params["id"]
     store.mark_negotiating(_i, _current_actor())
-    st.session_state.page = "dig"
-    st.toast("已标记「洽谈中」，网红已流入活动模块")
+    st.session_state.page = "activity"
+    st.toast("已标记「洽谈中」，在活动页左栏可直接确认合作")
 elif _qp.get("act") == "mail" and _qp.get("id"):
     _i = _qp.get("id")
     del st.query_params["act"]
     del st.query_params["id"]
     store.mark_emailed(_i, _current_actor())
-    st.session_state.page = "dig"
-    st.toast("已标记「已发邮件」，留在挖掘池，待标记「洽谈中」")
+    st.session_state.page = "activity"
+    st.toast("已标记「已发邮件」，回信后搜名字点「💬 标洽谈」即可")
 
 page = st.session_state.page
 try:
-    if page == "dig":
-        page_dig()
-    elif page == "activity":
+    if page == "activity":
         page_activity()
     elif page == "detail":
         page_detail(st.session_state.get("collab_id"))
