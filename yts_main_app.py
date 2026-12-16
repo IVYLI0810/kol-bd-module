@@ -251,7 +251,7 @@ def page_home():
     ]), unsafe_allow_html=True)
 
     entries = [
-        ("activity", "📋", "活动", "搜网红→发邮件→标洽谈→确认合作→履约→审核→闭环，一站完成"),
+        ("activity", "📋", "活动", "搜网红→发邮件→进履约→审核→闭环，一站完成"),
         ("analysis", "📊", "分析", "播放 / 点击率 / 成交量 / GMV 概览 + 一键导入数据"),
     ]
     cols = st.columns(2)
@@ -353,8 +353,69 @@ def dlg_add():
                     # 池子记录默认排最后：用顶部搜索框直接定位到它
                     st.session_state["act_q"] = cname or cid
                     flash("ok", f"✅ 已新增「{cname}」到挖掘池{_auto_note}，"
-                                "搜索结果里可直接标邮件/洽谈")
+                                "搜索结果里可直接标邮件/进履约")
                 go("activity")
+
+
+# ---- 🚀 进入履约弹窗：报价/二次利用/两个日历日期，在这里一次填完 ----
+@st.dialog("🚀 进入履约：补合作信息", width="large")
+def dlg_confirm(c):
+    cid = c["collab_id"]
+    st.markdown(f'**{esc(c["name"])}** · {esc(c.get("category") or "-")} · '
+                f'{int(c.get("followers") or 0):,} 粉丝',
+                unsafe_allow_html=True)
+    m1, m2 = st.columns(2)
+    month = m1.text_input("上线月份（如 2026-12）", NOW_MONTH,
+                          key=f"cf_m_{cid}")
+    price = m2.number_input("报价（韩币）", min_value=0, step=10000,
+                            value=int(c.get("price") or 0), key=f"cf_p_{cid}")
+    _reuse_opts = ["请选择", "可二次利用", "不可二次利用"]
+    _reuse_idx = (_reuse_opts.index(c["settlement"])
+                  if c.get("settlement") in _reuse_opts[1:] else 0)
+    reuse = st.radio("能否二次利用", _reuse_opts, index=_reuse_idx,
+                     horizontal=True, key=f"cf_r_{cid}",
+                     help="必填：该网红内容/账号后续能否二次利用")
+    note = st.text_input("结算备注（选填）",
+                         value=c.get("settlement_note") or "",
+                         key=f"cf_n_{cid}",
+                         placeholder="如：二次利用需另付50%费用等补充说明")
+    d1, d2 = st.columns(2)
+    dd1 = d1.date_input("初稿交付日（日历点选，可留空）", value=None,
+                        key=f"cf_d1_{cid}")
+    dd2 = d2.date_input("视频上传日（日历点选，可留空）", value=None,
+                        key=f"cf_d2_{cid}")
+    if st.button("✅ 确认进入履约", type="primary", use_container_width=True):
+        _miss = []
+        if not month.strip():
+            _miss.append("上线月份")
+        if price <= 0:
+            _miss.append("报价（韩币，需大于 0）")
+        if reuse == "请选择":
+            _miss.append("「能否二次利用」")
+        if _miss:
+            st.error(f"还差 {len(_miss)} 项：{'、'.join(_miss)}")
+        else:
+            with st.spinner("正在写入并刷新履约栏…"):
+                store.confirm_collab(cid, month, price,
+                                     reusable=(reuse == "可二次利用"),
+                                     settle_note=note)
+                # 日历点选的两个日期直接写进日程节点 → 左栏日历立即可见
+                if dd1 or dd2:
+                    _rows = TL.normalize(c.get("timeline")) \
+                        or TL.default_rows()
+                    _set = {"初稿交付": dd1, "视频上传": dd2}
+                    for _m in _rows:
+                        _cn = str(_m.get("cn") or "").strip()
+                        if _cn in _set and _set[_cn]:
+                            _iso = _set[_cn].isoformat()
+                            _m["from"] = _iso
+                            _m["to"] = _iso
+                    store.update_timeline(cid, _rows)
+                seen = _hard_refresh(expect_cid=cid)
+            st.session_state["act_sync_ts"] = 0
+            flash("ok", f"✅ {c['name']} 已进入「{month}」履约栏"
+                        + ("" if seen else "（右栏点🔄刷新即可看到）"))
+            st.rerun()
 
 
 def _import_template_bytes() -> bytes:
@@ -765,8 +826,8 @@ def page_activity():
     tb = st.columns([2.8, 0.9, 0.8, 0.9, 0.9, 0.7])
     q = tb[0].text_input(
         "搜网红", key="act_q", label_visibility="collapsed",
-        placeholder="🔍 搜网红：昵称 / 频道ID / 邮箱，池子+洽谈+履约全搜，"
-                    "搜到可直接标邮件 / 标洽谈 / 打开卡片")
+        placeholder="🔍 搜网红：昵称 / 频道ID / 邮箱，池子+履约全搜，"
+                    "搜到可直接发邮件 / 进履约 / 打开卡片")
     if tb[1].button("➕ 新增网红", key="btn_add_act", use_container_width=True):
         dlg_add()
     if tb[2].button("🔄 刷新", key="btn_refresh_act", use_container_width=True):
@@ -815,7 +876,7 @@ def page_activity():
         return
     _L = get_lists()
 
-    # ---- 🔍 全局搜索结果：池子可直接标邮件/标洽谈，合作记录直接打开卡片 ----
+    # ---- 🔍 全局搜索结果：池子可直接发邮件/进履约，合作记录直接打开卡片 ----
     # 旧流程「挖掘搜名字→标洽谈→进系统→流入履约」四步跳转，收敛到这一处。
     _q = (q or "").strip().lower()
     if _q:
@@ -843,12 +904,21 @@ def page_activity():
                 store.mark_emailed(p["id"], filter_by)
                 flash("ok", f"已标记「已发邮件」：{p.get('name')}")
                 st.rerun()
-            if _b2.button("💬 标洽谈", key=f"sqn_{p['id']}", type="primary",
-                          use_container_width=True):
+            if _b2.button("🚀 进履约", key=f"sqn_{p['id']}", type="primary",
+                          use_container_width=True,
+                          help="先标记再弹窗填报价/二次利用，一步进右栏履约"):
                 store.mark_negotiating(p["id"], filter_by)
-                flash("ok", f"已标记「洽谈中」：{p.get('name')}，"
-                            "左栏即可确认合作")
-                st.rerun()
+                _hard_refresh()
+                _pid = (p.get("channel_id") or "").strip()
+                _pname = (p.get("name") or "").strip()
+                _nc = next((x for x in get_lists()["negotiating"]
+                            if (_pid and x.get("channel_id") == _pid)
+                            or (_pname and x.get("name") == _pname)), None)
+                if _nc:
+                    dlg_confirm(_nc)
+                else:
+                    flash("err", "已标记但没找到对应记录，点顶部🔄刷新后重试")
+                    st.rerun()
         for c in _hits_col[:15]:
             _cc, _b1 = st.columns([3, 1])
             _cc.markdown(
@@ -886,7 +956,7 @@ def page_activity():
 
     with stats_col:
         st.markdown(T.stats_row([
-            ("💬 洽谈中", len(negs), "c-amber"),
+            ("⏳ 待进履约", len(negs), "c-amber"),
             ("🚀 履约中", len(fuls) - len(closed), "c-purple"),
             ("✅ 已闭环", len(closed), "c-green"),
         ]), unsafe_allow_html=True)
@@ -924,15 +994,16 @@ def page_activity():
         import calendar as _calmod
         _weeks = _calmod.Calendar(firstweekday=0).monthdatescalendar(
             int(_cal_m[:4]), int(_cal_m[5:7]))
-        for _c, _w in zip(st.columns(7), ("一", "二", "三", "四", "五", "六", "日")):
-            _c.markdown(f'<div style="text-align:center;font-size:12px;'
-                        f'font-weight:700;color:#86868b;padding:1px 0 3px">'
+        for _c, _w in zip(st.columns(7, gap="small"),
+                          ("一", "二", "三", "四", "五", "六", "日")):
+            _c.markdown(f'<div style="text-align:center;font-size:11px;'
+                        f'font-weight:700;color:#86868b;padding:0 0 2px">'
                         f'{_w}</div>', unsafe_allow_html=True)
         for _wk in _weeks:
             _maxn = max(len(_events.get(d.strftime("%Y-%m-%d"), []))
                         for d in _wk)
-            _cellh = max(64, 30 + _maxn * 34)
-            for _col, _d in zip(st.columns(7), _wk):
+            _cellh = max(50, 24 + _maxn * 24)
+            for _col, _d in zip(st.columns(7, gap="small"), _wk):
                 _ds = _d.strftime("%Y-%m-%d")
                 _out = (_d.month != int(_cal_m[5:7]))
                 _ist = (_ds == _today.strftime("%Y-%m-%d"))
@@ -944,18 +1015,20 @@ def page_activity():
                     _chips += (
                         f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}" '
                         f'style="border-left:3px solid {_ncol};background:#f7f7fa;'
-                        f'border-radius:5px;padding:1px 5px;margin-top:3px;'
+                        f'border-radius:4px;padding:0 4px;margin-top:2px;'
+                        f'height:17px;line-height:17px;'
                         f'white-space:nowrap;overflow:hidden;'
                         f'text-overflow:ellipsis">'
-                        f'<span style="font-size:11px;color:{_ncol};'
+                        f'<span style="font-size:10px;color:{_ncol};'
                         f'font-weight:700">{_CAL_TAG[_node]}</span> '
-                        f'<span style="font-size:12px;font-weight:700">'
+                        f'<span style="font-size:11px;font-weight:700">'
                         f'{esc(_nm)}</span></div>')
                 _col.markdown(
                     f'<div style="background:{_bg};border:1px solid {_bd};'
-                    f'border-radius:8px;padding:3px 5px;height:{_cellh}px;'
+                    f'border-radius:6px;padding:2px 4px;height:{_cellh}px;'
                     f'overflow:hidden;{"opacity:.45;" if _out else ""}">'
-                    f'<div style="font-size:13px;font-weight:800;'
+                    f'<div style="font-size:12px;font-weight:800;'
+                    f'line-height:15px;'
                     f'{"color:#b8860b" if _ist else "#1d1d1f"}">{_d.day}</div>'
                     f'{_chips}</div>', unsafe_allow_html=True)
         if not _events:
@@ -963,106 +1036,38 @@ def page_activity():
                        "日历点选日期后，会自动出现在这里。")
 
     with left:
-        st.markdown(T.sub("💬 洽谈中"), unsafe_allow_html=True)
-        if not negs:
-            st.markdown(T.empty_hint("暂无洽谈中网红：用顶部搜索框搜到网红，"
-                                     "点「💬 标洽谈」即可流入这里"),
+        # ⏳ 待进入履约：一人一行，点按钮弹窗填报价/二次利用/日期后进右栏。
+        # 旧「洽谈中」展开卡表单已删——这些信息统一在进履约那一刻填。
+        if negs:
+            st.markdown(T.sub(f"⏳ 待进入履约（{len(negs)}）"),
                         unsafe_allow_html=True)
-        for c in negs:
-            cid = c["collab_id"]
-            # 双垂类：内容 · 带货，一起显示在卡片标题
-            _cat_txt = " · ".join(
-                t for t in ((c.get("category") or "").strip(),
-                            (c.get("sales_category") or "").strip()) if t)
-            # 点开卡片才出现表单（默认收起，页面更清爽）
-            with st.expander(
-                    f"**{c['name']}** · {esc(_cat_txt or '-')} · "
-                    f"{c.get('followers', 0):,} 粉丝",
-                    key=f"neg_exp_{cid}"):
-                # ✉️ 一键合作邮件 + ▶️ 打开频道：不用再去邮箱/YouTube 手动找
+            for c in negs:
+                _r1, _r2, _r3 = st.columns([2.6, 0.9, 0.9])
+                _r1.markdown(
+                    f'**{esc(c["name"])}** · {esc(c.get("category") or "-")} · '
+                    f'{int(c.get("followers") or 0):,} 粉丝',
+                    unsafe_allow_html=True)
                 _em = (c.get("email") or "").strip()
-                _ec1, _ec2 = st.columns(2)
                 if _em:
-                    _subj = quote(f"[AliExpress] {c['name']} 콜라보 제안 · "
-                                  f"{NOW_MONTH}")
-                    _body = quote(f"안녕하세요 {c['name']}님!\n\n"
-                                  f"AliExpress Korea {filter_by}입니다.\n"
-                                  "콜라보 관련하여 문의드립니다 :)\n\n— ")
-                    _ec1.link_button(
-                        "✉️ 发合作邮件",
-                        f"mailto:{quote(_em, safe='')}?subject={_subj}"
-                        f"&body={_body}", use_container_width=True,
-                        help="打开你电脑的邮件客户端，收件人/主题/开头已预填")
+                    _r2.link_button(
+                        "✉️ 邮件",
+                        "mailto:" + quote(_em, safe="") + "?subject="
+                        + quote(f"[AliExpress] {c['name']} 콜라보 제안 · "
+                                f"{NOW_MONTH}")
+                        + "&body=" + quote(f"안녕하세요 {c['name']}님!\n\n"
+                                           f"AliExpress Korea {filter_by}"
+                                           "입니다.\n"),
+                        use_container_width=True)
                 else:
-                    _ec1.link_button("✉️ 发合作邮件", "#", disabled=True,
-                                     use_container_width=True,
-                                     help="该网红还没登记邮箱")
-                if c.get("channel_url"):
-                    _ec2.link_button("▶️ 打开频道", c["channel_url"],
-                                     use_container_width=True)
-                month = st.text_input("上线月份", NOW_MONTH, key=f"m_{cid}")
-                price = st.number_input("报价（韩币）", min_value=0,
-                                        step=10000,
-                                        value=int(c.get("price") or 0),
-                                        key=f"p_{cid}")
-                _reuse_opts = ["请选择", "可二次利用", "不可二次利用"]
-                _reuse_idx = (_reuse_opts.index(c["settlement"])
-                              if c.get("settlement") in _reuse_opts[1:] else 0)
-                reuse = st.radio("能否二次利用", _reuse_opts,
-                                 index=_reuse_idx,
-                                 horizontal=True, key=f"ru_{cid}",
-                                 help="必填：该网红内容/账号后续能否二次利用"
-                                      "（如剪辑复用、二次分发等）")
-                note = st.text_input("结算备注（选填）",
-                                     value=c.get("settlement_note") or "",
-                                     key=f"sn_{cid}",
-                                     placeholder="如：二次利用需另付50%费用等补充说明")
-                _d1, _d2 = st.columns(2)
-                _dd1 = _d1.date_input("初稿交付日（日历点选，可留空）",
-                                      value=None, key=f"dd1_{cid}")
-                _dd2 = _d2.date_input("视频上传日（日历点选，可留空）",
-                                      value=None, key=f"dd2_{cid}")
-                if st.button("确认合作", key=f"ok_{cid}", type="primary",
-                             use_container_width=True):
-                    _miss = []
-                    if price <= 0:
-                        _miss.append("报价（韩币，需大于 0）")
-                    if reuse == "请选择":
-                        _miss.append("「能否二次利用」")
-                    if _miss:
-                        flash("err",
-                              f"⚠️ 还差 {len(_miss)} 项才能确认合作：{'、'.join(_miss)}。"
-                              "填好后再次点击「确认合作」即可流入右栏履约。")
-                        st.rerun()
-                    else:
-                        with st.spinner("正在写入并刷新履约栏…"):
-                            store.confirm_collab(cid, month, price,
-                                                 reusable=(reuse == "可二次利用"),
-                                                 settle_note=note)
-                            # 日历点选的两个日期直接写进日程节点
-                            # → 活动页「我的日程日历」立即可见，不用再手填
-                            if _dd1 or _dd2:
-                                _rows = TL.normalize(c.get("timeline")) \
-                                    or TL.default_rows()
-                                _set = {"初稿交付": _dd1, "视频上传": _dd2}
-                                for _m in _rows:
-                                    _cn = str(_m.get("cn") or "").strip()
-                                    if _cn in _set and _set[_cn]:
-                                        _iso = _set[_cn].isoformat()
-                                        _m["from"] = _iso
-                                        _m["to"] = _iso
-                                store.update_timeline(cid, _rows)
-                            seen = _hard_refresh(expect_cid=cid)
-                        st.session_state["act_sync_ts"] = 0
-                        if seen:
-                            flash("ok",
-                                  f"✅ {c['name']} 已进入「{month}」履约栏，"
-                                  "右栏现在就能看到。")
-                        else:
-                            flash("ok",
-                                  f"✅ {c['name']} 已确认并写入「{month}」履约栏。"
-                                  "右栏稍等一两秒或点顶部「🔄 刷新数据」即可看到。")
-                        st.rerun()
+                    _r2.link_button("✉️ 邮件", "#", disabled=True,
+                                    use_container_width=True,
+                                    help="该网红还没登记邮箱")
+                if _r3.button("🚀 进履约", key=f"neg_go_{c['collab_id']}",
+                              type="primary", use_container_width=True):
+                    dlg_confirm(c)
+        else:
+            st.caption("暂无待进入履约的网红：顶部搜到网红后点「🚀 进履约」"
+                       "直接开卡。")
 
     with right:
         st.markdown(T.sub("🚀 履约中（按月份分组）"), unsafe_allow_html=True)
@@ -3334,14 +3339,14 @@ elif _qp.get("act") == "neg" and _qp.get("id"):
     del st.query_params["id"]
     store.mark_negotiating(_i, _current_actor())
     st.session_state.page = "activity"
-    st.toast("已标记「洽谈中」，在活动页左栏可直接确认合作")
+    st.toast("已标记待进入履约：活动页搜名字点「🚀 进履约」填报价即可")
 elif _qp.get("act") == "mail" and _qp.get("id"):
     _i = _qp.get("id")
     del st.query_params["act"]
     del st.query_params["id"]
     store.mark_emailed(_i, _current_actor())
     st.session_state.page = "activity"
-    st.toast("已标记「已发邮件」，回信后搜名字点「💬 标洽谈」即可")
+    st.toast("已标记「已发邮件」，回信后搜名字点「🚀 进履约」即可")
 
 page = st.session_state.page
 try:
