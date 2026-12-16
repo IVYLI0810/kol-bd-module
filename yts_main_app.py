@@ -970,7 +970,11 @@ def page_activity():
         _CAL_TAG = {"初稿交付": "初稿", "视频上传": "上传"}
         _CAL_COLOR = {"初稿交付": "#c2507a", "视频上传": "#3f9ec9"}
         cal_h, cal_c1, cal_c2 = st.columns([1.5, 1.1, 1.1])
-        cal_h.markdown(T.sub("🗓 我的日程日历"), unsafe_allow_html=True)
+        cal_h.markdown(
+            T.sub('🗓 我的日程日历 <span style="font-size:11px;'
+                  'font-weight:600;color:#86868b">🟩 已完成 · 🟥 未完成'
+                  '（详情页日程打勾）</span>'),
+            unsafe_allow_html=True)
         _today = datetime.now()
         _months = sorted({c["plan_month"] for c in fuls
                           if c.get("plan_month")}) or [_today.strftime("%Y-%m")]
@@ -990,7 +994,8 @@ def page_activity():
                 d = TL.due_date(m)
                 if d and d.startswith(_cal_m):
                     _events.setdefault(d, []).append(
-                        (cn, c["name"], c.get("recruiter") or "-"))
+                        (cn, c["name"], c.get("recruiter") or "-",
+                         bool(m.get("done"))))
         import calendar as _calmod
         _weeks = _calmod.Calendar(firstweekday=0).monthdatescalendar(
             int(_cal_m[:4]), int(_cal_m[5:7]))
@@ -1010,17 +1015,21 @@ def page_activity():
                 _bg = "#fffbe8" if _ist else ("#fbfbfd" if _out else "#ffffff")
                 _bd = "#f0c36d" if _ist else "#e8e8ed"
                 _chips = ""
-                for _node, _nm, _rc in _events.get(_ds, []):
+                for _node, _nm, _rc, _done in _events.get(_ds, []):
                     _ncol = _CAL_COLOR[_node]
+                    _scol = "#34a853" if _done else "#e05252"
+                    _sbg = "#e8f5e9" if _done else "#fdecea"
                     _chips += (
-                        f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}" '
-                        f'style="border-left:3px solid {_ncol};background:#f7f7fa;'
+                        f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}'
+                        f' · {"已完成" if _done else "未完成"}" '
+                        f'style="border-left:3px solid {_scol};background:{_sbg};'
                         f'border-radius:4px;padding:0 4px;margin-top:2px;'
                         f'height:17px;line-height:17px;'
                         f'white-space:nowrap;overflow:hidden;'
                         f'text-overflow:ellipsis">'
                         f'<span style="font-size:10px;color:{_ncol};'
-                        f'font-weight:700">{_CAL_TAG[_node]}</span> '
+                        f'font-weight:700">'
+                        f'{"✓" if _done else ""}{_CAL_TAG[_node]}</span> '
                         f'<span style="font-size:11px;font-weight:700">'
                         f'{esc(_nm)}</span></div>')
                 _col.markdown(
