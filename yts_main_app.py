@@ -177,6 +177,21 @@ def render_nav():
                           type="primary" if active else "secondary",
                           use_container_width=True, disabled=active):
             go(pg)
+    # 最右那格常驻显示当前身份（只读）：身份只在首页选，
+    # 各模块不再重复放选择器，这里让人随时知道「现在是谁在操作」。
+    _me = _current_actor()
+    _sty = ('font-size:13px;line-height:34px;text-align:right;padding-right:2px;'
+            'white-space:nowrap;overflow:hidden;text-overflow:ellipsis')
+    if _me:
+        _tip = '' if cur == "home" else \
+            '<span style="color:#86868b;font-weight:500">（首页可切换）</span>'
+        cols[4].markdown(f'<div style="{_sty}">🧑 当前身份：'
+                         f'<b>{esc(_me)}</b> {_tip}</div>',
+                         unsafe_allow_html=True)
+    else:
+        cols[4].markdown(f'<div style="{_sty};color:#c2507a">'
+                         f'🧑 未选身份 · 请在首页选择</div>',
+                         unsafe_allow_html=True)
     st.markdown('<div style="height:6px"></div>', unsafe_allow_html=True)
 
 
@@ -191,6 +206,33 @@ def page_home():
     pool = _L["pool"]
     pending = _L["pending"]
     _sc = _L["stages"]
+
+    # ---- 🧑 身份选择：全站唯一入口 ----
+    # 挖掘 / 活动模块不再各自放选择器；这里选定后写进会话 + URL ?rec=，
+    # 全站统一用 _current_actor() 读。带 ?rec= 的深链进来会自动回显。
+    _roster_h = R.get_members()
+    _names_h = sorted({p.get("recruiter") for p in pool if p.get("recruiter")})
+    _opts_h = list(_roster_h) + [n for n in _names_h
+                                 if not R.match_name(n, _roster_h)]
+    _cur_h = _current_actor()
+    hx1, hx2 = st.columns([2, 3])
+    with hx1:
+        _sel_h = st.selectbox(
+            "🧑 我是谁（发邮件 / 洽谈 / 活动归属都算这个人）",
+            (["（请选择）"] + _opts_h) if _opts_h else ["（暂无名单）"],
+            index=(["（请选择）"] + _opts_h).index(_cur_h)
+                  if _cur_h in _opts_h else 0,
+            key="home_actor_sel")
+    with hx2:
+        _man_h = st.text_input("或直接输入你的名字", key="home_actor_manual")
+    _actor_h = (_man_h.strip()
+                or (_sel_h if _sel_h not in ("（请选择）", "（暂无名单）")
+                    else ""))
+    if _actor_h and _actor_h != _cur_h:
+        st.session_state["activity_recruiter"] = _actor_h
+        st.query_params["rec"] = _actor_h
+        st.rerun()
+
     st.markdown(T.stats_row([
         ("挖掘池", len(pool), "c-pink"),
         ("洽谈中", _sc["洽谈中"], "c-amber"),
@@ -688,27 +730,13 @@ def page_dig():
                         if basic.get("emails_filled") else ""))
     pool = get_lists()["pool"]
 
-    # 我是谁：挖掘池里点「发邮件 / 洽谈」时，据此把归属覆盖成当前操作人
-    #（与活动页同一个名字，任一边选过另一边自动带入）
-    _roster_x = R.get_members()
-    _names_x = sorted({p.get("recruiter") for p in pool if p.get("recruiter")})
-    _opts_x = list(_roster_x) + [n for n in _names_x
-                                 if not R.match_name(n, _roster_x)]
-    _cur_x = _current_actor()
-    ax1, ax2 = st.columns([2, 3])
-    with ax1:
-        _sel_x = st.selectbox(
-            "🧑 我是谁（发邮件/洽谈的归属）",
-            (["（请选择）"] + _opts_x) if _opts_x else ["（暂无名单）"],
-            index=((["（请选择）"] + _opts_x).index(_cur_x) + 1)
-                  if _cur_x in _opts_x else 0,
-            key="dig_actor_sel")
-    with ax2:
-        _man_x = st.text_input("或直接输入你的名字", key="dig_actor_manual")
-    _dig_actor = (_man_x.strip()
-                  or (_sel_x if _sel_x not in ("（请选择）", "（暂无名单）") else ""))
-    if _dig_actor:
-        st.session_state["activity_recruiter"] = _dig_actor
+    # 我是谁：身份在首页统一选定，这里只读。
+    # 挖掘池里点「发邮件 / 洽谈中」时，据此把归属覆盖成当前操作人。
+    _dig_actor = _current_actor()
+    if not _dig_actor:
+        st.info("还没选身份：点「发邮件 / 洽谈中」会不知道归属给谁。")
+        if st.button("🏠 去首页选身份", key="dig_pick_actor"):
+            go("home")
 
     c1, c2, c3, c4, c5, c6 = st.columns([2.2, 1.1, 1.1, 1.9, 1.1, 1.1])
     q = c1.text_input("搜索昵称 / 频道ID", key="dig_q", placeholder="🔍 输入关键词")
@@ -1074,7 +1102,7 @@ def page_activity():
             st.toast(f"🔄 审核状态已更新：{nm}")
     h1, h2 = st.columns([5, 1])
     with h1:
-        st.markdown(T.header("活动模块", "选择你的名字，管理你挖掘的网红"),
+        st.markdown(T.header("活动模块", "管理你挖掘的网红（身份在首页选定）"),
                     unsafe_allow_html=True)
     with h2:
         st.markdown('<div style="height:8px"></div>', unsafe_allow_html=True)
@@ -1111,7 +1139,6 @@ def page_activity():
     if st.session_state.get("product_import_open"):
         product_import_panel()
 
-    roster = R.get_members()
     # 静默对账（5分钟一次）：履约中的网红回流挖掘站标「已引入」
     # 后台线程跑，不挡页面渲染
     if getattr(store, "push_back_introduced", None) and \
@@ -1119,31 +1146,27 @@ def page_activity():
         st.session_state["act_push_ts"] = time.time()
         threading.Thread(target=store.push_back_introduced,
                          daemon=True).start()
+    # 身份在首页统一选定（?rec= 深链同样有效），这里只读；没选就先回首页
+    filter_by = _current_actor()
+    if not filter_by:
+        st.markdown(T.empty_hint("还没选身份：请先在首页选择你的名字，"
+                                 "再管理你挖掘的网红"),
+                    unsafe_allow_html=True)
+        if st.button("🏠 去首页选身份", key="act_pick_actor"):
+            go("home")
+        return
     _L = get_lists()
-    data_names = sorted({p.get("recruiter") for p in _L["pool"]
-                         if p.get("recruiter")})
-    recruiters = list(roster) + [n for n in data_names
-                                 if not R.match_name(n, roster)]
-    filter_by = None
-    # 名字选择 + 统计卡同一行横向铺满：左1/4放名字，右3/4放三张统计卡
+    # 身份 + 统计卡同一行横向铺满：左1/4放身份，右3/4放三张统计卡
     name_col, stats_col = st.columns([1, 3])
     with name_col:
-        if recruiters:
-            cur = st.session_state.get("activity_recruiter") \
-                or st.query_params.get("rec")
-            options = recruiters if cur in recruiters else ["（请选择）"] + recruiters
-            sel = st.selectbox("🧑 我的名字", options,
-                               index=options.index(cur) if cur in options else 0,
-                               key="activity_recruiter")
-            # 名字写进 URL，iframe 跳转整页刷新后不丢
-            if sel in recruiters:
-                st.query_params["rec"] = sel
-            elif "rec" in st.query_params:
-                del st.query_params["rec"]
-            filter_by = None if sel == "（请选择）" else sel
-        else:
-            manual = st.text_input("🧑 输入你的名字", key="activity_recruiter_manual")
-            filter_by = manual.strip() or None
+        st.markdown('<div style="font-size:12px;color:#86868b;font-weight:600;'
+                    'margin-bottom:2px">🧑 我的名字</div>'
+                    f'<div style="font-size:17px;font-weight:700;'
+                    f'line-height:1.3">{esc(filter_by)}</div>',
+                    unsafe_allow_html=True)
+        if st.button("切换身份", key="act_switch_actor",
+                     use_container_width=True):
+            go("home")
 
     def by_me(lst):
         if filter_by is None:
@@ -1167,9 +1190,7 @@ def page_activity():
 
     with left:
         st.markdown(T.sub("💬 洽谈中"), unsafe_allow_html=True)
-        if filter_by is None:
-            st.markdown(T.empty_hint("请先在上方选择你的名字"), unsafe_allow_html=True)
-        elif not negs:
+        if not negs:
             st.markdown(T.empty_hint("暂无洽谈中网红，去挖掘模块标记「洽谈中」即可流入"),
                         unsafe_allow_html=True)
         for c in negs:
@@ -1233,9 +1254,7 @@ def page_activity():
         st.markdown(T.sub("🚀 履约中（按月份分组）"), unsafe_allow_html=True)
         st.caption("已闭环的网红不再留在这里，自动去 📊 分析模块追踪数据")
         open_fuls = [c for c in fuls if not c["is_closed"]]
-        if filter_by is None:
-            st.markdown(T.empty_hint("请先在上方选择你的名字"), unsafe_allow_html=True)
-        elif not open_fuls:
+        if not open_fuls:
             st.markdown(T.empty_hint("暂无履约中网红，在左栏「确认合作」后进入此栏"),
                         unsafe_allow_html=True)
         months = sorted({c["plan_month"] for c in open_fuls})
@@ -2848,8 +2867,25 @@ def _build_video_dim(recs):
 
 def _build_prod_dim(recs):
     """🛍 商品维度：一个商品一行；多网红选同一商品合并一行（名字并列）；
-    选品清单里有但商品子表无数据的商品也显示（填0）"""
+    选品清单里有但商品子表无数据的商品也显示（填0）。
+
+    两个归属列口径不同，别混：
+      「网红」    = 选品清单里登记了这个品的人（谁选的）
+      「实际挂品」= 内容报表抓到的、真在视频里挂了这个品的人（谁带的货）
+    """
     prod = {}  # pid -> 数据行
+    # 实际挂品：pid -> {网红: 挂它的视频数}，来自视频子表 product_ids
+    #（由 yts_csv_import 从报表「태그가 지정된 SKU ID」列写入）
+    tagger = {}
+    for r in recs:
+        for v in r.get("videos") or []:
+            for raw in _pids_of(v):
+                m = re.search(r"/item/(\d+)", raw)
+                tpid = m.group(1) if m else raw
+                if not tpid.isdigit():
+                    continue
+                t = tagger.setdefault(tpid, {})
+                t[r["name"]] = t.get(r["name"], 0) + 1
     for r in recs:
         for p in r.get("products") or []:
             pid = str(p.get("pid") or "")
@@ -2886,9 +2922,13 @@ def _build_prod_dim(recs):
     for pid, row in prod.items():
         imp, clk, vv = row["impressions"], row["clicks"], row["video_views"]
         ord_ = row["orders"]
+        tg = tagger.get(pid) or {}
         out.append({
             "网红": "、".join(row["names"]) if row["names"] else "未归属",
             "_names": row["names"],
+            "实际挂品": "、".join(f"{n}({c}条)" for n, c in tg.items()),
+            "_taggers": list(tg),
+            "挂品视频数": sum(tg.values()),
             "商品名称": (row["name"] or "-")[:30],
             "商品ID": pid,
             "商品链接": f"https://ko.aliexpress.com/item/{pid}.html",
@@ -3131,7 +3171,7 @@ def page_analysis():
             c4.metric("写入网红数", f"{rep['written_kols']} 位")
             # 三维度未匹配清单
             miss_tabs = st.tabs(["📹 视频未匹配", "🛍 商品未匹配",
-                                 "🔌 API抓取失败"])
+                                 "🔌 API抓取失败", "🧷 挂品对账"])
             with miss_tabs[0]:
                 if not rep.get("content_provided"):
                     st.info("本次未上传热门内容CSV，未处理视频维度数据。")
@@ -3169,6 +3209,48 @@ def page_analysis():
                         st.text(f"· {nm}：{url}")
                 else:
                     st.success("全部视频 API 抓取成功 ✅")
+            with miss_tabs[3]:
+                if not rep.get("content_provided"):
+                    st.info("本次未上传热门内容CSV，未处理挂品数据。")
+                elif not rep.get("tagged_videos"):
+                    st.warning("本次没抓到任何挂品：报表可能缺"
+                               "「태그가 지정된 SKU ID / 链接的 SKU ID」列，"
+                               "或匹配到的视频确实没挂商品。")
+                else:
+                    st.caption(
+                        f"已从内容报表抓到 **{rep['tagged_videos']} 条视频**的挂品，"
+                        f"共 **{rep['tagged_total']} 个商品ID**，写进视频子表 "
+                        f"`product_ids`；视频维度「挂品数」与商品维度「实际挂品」"
+                        f"即用这份数据。")
+                    st.warning(
+                        "⚠️ 口径提醒：内容报表的销售额是「整条视频」的合计，"
+                        "官方没有 视频×商品 的交叉报表，**拆不到单个商品**。"
+                        "单商品成交额仍只能取自「链接商品」报表。")
+                    te = rep.get("tagged_extra") or []
+                    su = rep.get("sel_untagged") or []
+                    x1, x2 = st.columns(2)
+                    with x1:
+                        st.markdown(T.sub(f"🚨 挂了选品清单外的商品（{len(te)} 位）"),
+                                    unsafe_allow_html=True)
+                        if not te:
+                            st.success("没有网红挂清单外的商品 ✅")
+                        for nm, n, pids in te[:30]:
+                            st.text(f"· {nm}：多挂 {n} 个 → "
+                                    + ", ".join(pids[:6])
+                                    + ("…" if n > 6 else ""))
+                        if len(te) > 30:
+                            st.caption(f"…共 {len(te)} 位，仅显示前30")
+                    with x2:
+                        st.markdown(T.sub(f"📭 选品清单里的商品没被挂（{len(su)} 位）"),
+                                    unsafe_allow_html=True)
+                        if not su:
+                            st.success("选品清单里的商品全部挂上了 ✅")
+                        for nm, n, pids in su[:30]:
+                            st.text(f"· {nm}：未挂 {n} 个 → "
+                                    + ", ".join(pids[:6])
+                                    + ("…" if n > 6 else ""))
+                        if len(su) > 30:
+                            st.caption(f"…共 {len(su)} 位，仅显示前30")
             if rep.get("kol_empty"):
                 st.warning("以下网红的所有视频均未匹配到内容数据"
                            "（网红维度GMV将为0）："
@@ -3319,7 +3401,9 @@ def page_analysis():
     # ---- 🛍 商品维度：一个商品一行（汇总+筛选+排序+搜索） ----
     with tab_prod:
         st.caption("一个商品一行 · 多网红选同一商品时合并一行（名字并列）· "
-                   "选品清单有、但报表无数据的商品显示0")
+                   "选品清单有、但报表无数据的商品显示0 · "
+                   "「网红」= 选品清单归属（谁选的）；「实际挂品」= 内容报表里"
+                   "真在视频挂了该品的网红（括号内是视频数），红色「未挂」= 没人挂过")
         if pdim.empty:
             st.markdown(T.empty_hint("暂无商品数据：请先在分析模块顶部上传"
                                      "「表现最好的链接商品」CSV"),
@@ -3335,9 +3419,12 @@ def page_analysis():
                 ("点击合计", f"{tot_c:,}", "c-amber"),
             ]), unsafe_allow_html=True)
             fdf = _dim_filter_bar(pdim, "pd", [("商品类目", "商品类目")],
-                                  ["网红", "商品名称", "商品ID"],
-                                  ["销售额($)", "订单数", "点击次数", "视频观看次数"])
+                                  ["网红", "实际挂品", "商品名称", "商品ID"],
+                                  ["销售额($)", "订单数", "点击次数",
+                                   "视频观看次数", "挂品视频数"])
             prows = [[esc(r["网红"]),
+                      esc(r["实际挂品"])
+                      or '<span style="color:#c2507a">未挂</span>',
                       esc(r["商品名称"]),
                       esc(r["商品ID"]),
                       (f'<a class="yts-link" href="{esc(r["商品链接"])}" '
@@ -3355,9 +3442,10 @@ def page_analysis():
                       f'<span class="num">{r["佣金($)"]:,.0f}</span>']
                      for _, r in fdf.iterrows()]
             T.component_html(
-                T.table(["网红", "商品名称", "商品ID", "商品链接", "商品类目",
-                         "视频观看次数", "展示次数", "点击次数", "点击率(%)",
-                         "订单数", "视频转化率(%)", "商品转化率(%)",
+                T.table(["网红", "实际挂品", "商品名称", "商品ID", "商品链接",
+                         "商品类目", "视频观看次数", "展示次数", "点击次数",
+                         "点击率(%)", "订单数", "视频转化率(%)",
+                         "商品转化率(%)",
                          "销售额($)", "净销售额($)", "佣金($)"], prows, wrap=False),
                 height=72 + len(prows) * 36)
             st.markdown(T.foot("点击率(%) = 点击 ÷ 展示 × 100 · "
