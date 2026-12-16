@@ -323,6 +323,14 @@ with tab_kol:
                    "（时长≤60秒算 Shorts）各自的播放均值，7天缓存。")
 
 # ============================ 模块二：日程日历 ============================
+def _node_done(c, node) -> bool:
+    """该记录某节点是否已打勾完成（主站详情页日程里的「완료」复选框）"""
+    for m in c.get("timeline") or []:
+        if str(m.get("cn") or "").strip() == node:
+            return bool(m.get("done"))
+    return False
+
+
 def _month_options():
     """可选月份：当前月 + 履约中记录的归属月 + 已排日程的月份"""
     ms = {date.today().strftime("%Y-%m")}
@@ -355,6 +363,9 @@ with tab_cal:
     legend = "　".join(
         f'<span style="color:{CAL_COLOR[n]};font-weight:800">'
         f'■</span> {CAL_TAG[n]}' for n in CAL_NODES)
+    legend += ('　｜　<span style="color:#34a853;font-weight:800">■</span>'
+               ' 已完成　<span style="color:#e05252;font-weight:800">■</span>'
+               ' 未完成（主站详情页日程「완료」打勾）')
     people = sorted({(c.get("recruiter") or "").strip() or "（未分配）"
                      for evs in events.values() for _, c in evs})
     st.markdown(
@@ -392,18 +403,22 @@ with tab_cal:
             for node, c in sorted(events.get(ds, []),
                                   key=lambda x: (x[0], x[1].get("name") or "")):
                 ncol = CAL_COLOR[node]
+                done = _node_done(c, node)
+                scol = "#34a853" if done else "#e05252"
+                sbg = "#e8f5e9" if done else "#fdecea"
                 rcol = _rec_color((c.get("recruiter") or "").strip()
                                   or "（未分配）")
                 nm = esc((c.get("name") or "?").strip())
                 who = esc((c.get("recruiter") or "").strip() or "未分配")
                 chips += (
-                    f'<div title="{CAL_TAG[node]} {nm}（对接人 {who}）" '
-                    f'style="border-left:4px solid {ncol};background:#fff;'
+                    f'<div title="{CAL_TAG[node]} {nm}（对接人 {who}）'
+                    f'· {"已完成" if done else "未完成"}" '
+                    f'style="border-left:4px solid {scol};background:{sbg};'
                     f'border-radius:8px;padding:4px 7px;margin-top:6px;'
                     f'box-shadow:0 1px 3px rgba(0,0,0,.08);overflow:hidden;'
                     f'white-space:nowrap;text-overflow:ellipsis">'
                     f'<span style="color:{ncol};font-weight:800;font-size:13px">'
-                    f'{CAL_TAG[node]}</span> '
+                    f'{"✓" if done else ""}{CAL_TAG[node]}</span> '
                     f'<span style="font-size:14px;font-weight:700;'
                     f'color:#1d1d1f">{nm}</span>'
                     f'<div style="font-size:12px;font-weight:600;color:{rcol};'
