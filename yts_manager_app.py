@@ -353,57 +353,16 @@ with tab_cal:
                 events.setdefault(d, []).append((node, c))
 
     legend = "　".join(
-        f'<span style="color:{CAL_COLOR[n]};font-weight:700">'
+        f'<span style="color:{CAL_COLOR[n]};font-weight:800">'
         f'■</span> {CAL_TAG[n]}' for n in CAL_NODES)
     people = sorted({(c.get("recruiter") or "").strip() or "（未分配）"
                      for evs in events.values() for _, c in evs})
     st.markdown(
-        f'<div style="font-size:13px;margin-bottom:6px">{legend}'
+        f'<div style="font-size:14px;margin-bottom:8px">{legend}'
         + (f'　｜　对接人：' + "　".join(
             f'<span style="color:{_rec_color(p)};font-weight:700">{esc(p)}</span>'
             for p in people) if people else "")
         + '</div>', unsafe_allow_html=True)
-
-    today_s = date.today().strftime("%Y-%m-%d")
-    weeks = _cal.Calendar(firstweekday=0).monthdatescalendar(y, m)
-    head = "".join(f'<th style="border:1px solid #ececf0;padding:6px;'
-                   f'background:#fafafa;font-size:12px;color:#86868b">'
-                   f'{w}</th>' for w in ("一", "二", "三", "四", "五", "六", "日"))
-    body = ""
-    for wk in weeks:
-        body += "<tr>"
-        for d in wk:
-            ds = d.strftime("%Y-%m-%d")
-            out = d.month != m
-            chips = ""
-            for node, c in sorted(events.get(ds, []),
-                                  key=lambda x: (x[0], x[1].get("name") or "")):
-                col = _rec_color((c.get("recruiter") or "").strip() or "（未分配）")
-                nm = esc((c.get("name") or "?").strip()[:18])
-                who = esc((c.get("recruiter") or "").strip() or "未分配")
-                chips += (
-                    f'<div style="border-left:3px solid {CAL_COLOR[node]};'
-                    f'background:#fff;border-radius:6px;padding:3px 5px;'
-                    f'margin-top:4px;box-shadow:0 1px 2px rgba(0,0,0,.06)">'
-                    f'<span style="color:{CAL_COLOR[node]};font-weight:700;'
-                    f'font-size:11px">{CAL_TAG[node]}</span> '
-                    f'<span style="font-size:12px;font-weight:600">{nm}</span>'
-                    f'<div style="font-size:11px;color:{col}">{who}</div></div>')
-            style = ("vertical-align:top;border:1px solid #ececf0;padding:5px;"
-                     "height:104px;width:14.28%")
-            if out:
-                style += ";background:#fcfcfd;opacity:.4"
-            if ds == today_s:
-                style += ";background:#fff8e6;border-color:#e8c877"
-            body += (f'<td style="{style}">'
-                     f'<div style="font-size:12px;font-weight:700;'
-                     f'color:{"#1d1d1f" if not out else "#b0b0b5"}">'
-                     f'{d.day}</div>{chips}</td>')
-        body += "</tr>"
-    cal_html = (f'<table style="width:100%;border-collapse:collapse;'
-                f'table-layout:fixed"><thead><tr>{head}</tr></thead>'
-                f'<tbody>{body}</tbody></table>')
-    T.component_html(cal_html, height=200, grow=True)
 
     n_ev = sum(len(v) for v in events.values())
     st.caption(f"{sel} 共 {n_ev} 个日程节点（初稿 "
@@ -412,26 +371,74 @@ with tab_cal:
                f"{sum(1 for v in events.values() for n, _ in v if n == '视频上传')}"
                f"）。日期取自各网红日程里的「初稿交付 / 视频上传」截止日。")
 
-    # 未排日程的网红 = 管理者真正要催的人
+    # 日历用原生 Streamlit 七列网格画，不再塞 iframe 组件：
+    # iframe 高度靠内部 JS 撑，撑不开时整张表溢出压住下方文字（旧版bug）；
+    # 且 iframe 内字号写死 11~12px、不随页面缩放。原生布局宽度自适应任何屏幕、
+    # 永不重叠，字号整体放大一号。
+    today_s = date.today().strftime("%Y-%m-%d")
+    weeks = _cal.Calendar(firstweekday=0).monthdatescalendar(y, m)
+    for c, w in zip(st.columns(7), ("一", "二", "三", "四", "五", "六", "日")):
+        c.markdown(f'<div style="text-align:center;font-size:14px;'
+                   f'font-weight:700;color:#86868b;padding:2px 0 6px">{w}</div>',
+                   unsafe_allow_html=True)
+    for wk in weeks:
+        # 同一周七个格子等高：按本周事件最多的那天算高度，避免参差不齐
+        maxn = max(len(events.get(d.strftime("%Y-%m-%d"), [])) for d in wk)
+        cell_h = max(104, 40 + maxn * 52)
+        for col, d in zip(st.columns(7), wk):
+            ds = d.strftime("%Y-%m-%d")
+            out = d.month != m
+            chips = ""
+            for node, c in sorted(events.get(ds, []),
+                                  key=lambda x: (x[0], x[1].get("name") or "")):
+                ncol = CAL_COLOR[node]
+                rcol = _rec_color((c.get("recruiter") or "").strip()
+                                  or "（未分配）")
+                nm = esc((c.get("name") or "?").strip())
+                who = esc((c.get("recruiter") or "").strip() or "未分配")
+                chips += (
+                    f'<div title="{CAL_TAG[node]} {nm}（对接人 {who}）" '
+                    f'style="border-left:4px solid {ncol};background:#fff;'
+                    f'border-radius:8px;padding:4px 7px;margin-top:6px;'
+                    f'box-shadow:0 1px 3px rgba(0,0,0,.08);overflow:hidden;'
+                    f'white-space:nowrap;text-overflow:ellipsis">'
+                    f'<span style="color:{ncol};font-weight:800;font-size:13px">'
+                    f'{CAL_TAG[node]}</span> '
+                    f'<span style="font-size:14px;font-weight:700;'
+                    f'color:#1d1d1f">{nm}</span>'
+                    f'<div style="font-size:12px;font-weight:600;color:{rcol};'
+                    f'overflow:hidden;white-space:nowrap;'
+                    f'text-overflow:ellipsis">{who}</div></div>')
+            bg = "#fff8e6" if ds == today_s else ("#fcfcfd" if out else "#fff")
+            bd = "#e8c877" if ds == today_s else "#e5e5ea"
+            col.markdown(
+                f'<div style="background:{bg};border:1px solid {bd};'
+                f'border-radius:10px;padding:6px 7px;height:{cell_h}px;'
+                f'overflow:hidden;{"opacity:.45;" if out else ""}">'
+                f'<div style="font-size:16px;font-weight:800;'
+                f'color:{"#1d1d1f" if not out else "#b0b0b5"}">{d.day}</div>'
+                f'{chips}</div>', unsafe_allow_html=True)
+
+    # 未排日程的网红 = 管理者真正要催的人（默认折叠，保持页面干净）
     missing = [c for c in visible
                if len(_node_dates(c)) < len(CAL_NODES)]
     if missing:
-        by_g = {}
-        for c in missing:
-            by_g.setdefault((c.get("recruiter") or "").strip() or "（未分配）",
-                            []).append(c)
-        st.markdown(T.sub(f"⚠️ 日程未填全：{len(missing)} 位"),
-                    unsafe_allow_html=True)
-        for g in sorted(by_g, key=lambda k: (-len(by_g[k]), k)):
-            lack = []
-            for c in by_g[g]:
-                got = set(_node_dates(c))
-                miss = [CAL_TAG[n] for n in CAL_NODES if n not in got]
-                lack.append(f"{(c.get('name') or '?').strip()}"
-                            f"（缺{'/'.join(miss)}）")
-            st.markdown(
-                f'<div style="font-size:13px;margin:4px 0">'
-                f'<b style="color:{_rec_color(g)}">{esc(g)}</b>　'
-                f'{esc("、".join(lack))}</div>', unsafe_allow_html=True)
-        st.caption("补录入口：主站 → 对应网红卡片 → 🗓 日程 Timeline，"
-                   "填好「初稿交付 / 视频上传」日期后回本页点「🔄 重新同步」。")
+        with st.expander(f"⚠️ 日程未填全：{len(missing)} 位（点开按对接人查看）",
+                         expanded=False):
+            by_g = {}
+            for c in missing:
+                by_g.setdefault((c.get("recruiter") or "").strip() or "（未分配）",
+                                []).append(c)
+            for g in sorted(by_g, key=lambda k: (-len(by_g[k]), k)):
+                lack = []
+                for c in by_g[g]:
+                    got = set(_node_dates(c))
+                    miss = [CAL_TAG[n] for n in CAL_NODES if n not in got]
+                    lack.append(f"{(c.get('name') or '?').strip()}"
+                                f"（缺{'/'.join(miss)}）")
+                st.markdown(
+                    f'<div style="font-size:14px;margin:6px 0;line-height:1.6">'
+                    f'<b style="color:{_rec_color(g)}">{esc(g)}</b>　'
+                    f'{esc("、".join(lack))}</div>', unsafe_allow_html=True)
+            st.caption("补录入口：主站 → 对应网红卡片 → 🗓 日程 Timeline，"
+                       "填好「初稿交付 / 视频上传」日期后回本页点「🔄 重新同步」。")
