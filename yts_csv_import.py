@@ -8,7 +8,7 @@
         ① 热门内容 CSV   → 视频维度（按视频链接匹配）
         ② 链接商品 CSV   → 商品维度（按 SKU ID 匹配）
     → 先调 YouTube API 强制重抓 播放/点赞/评论
-    → 再写入 CSV 的 点击/订单/GMV（视频）与商品全字段
+    → 再写入 CSV 的 点击/订单/GMV/挂品商品ID（视频）与商品全字段
     → 网红维度 = 视频维度聚合（呈现层实时计算，无需单独导入）
     → 返回三维度「未匹配清单」供页面展示
 
@@ -35,8 +35,10 @@ def _vid(url: str) -> str:
 # 解析两个原始 CSV
 # ---------------------------------------------------------------------------
 def parse_content_csv(data, wanted_ids=None):
-    """解析「热门内容 / 인기 페이지」CSV → {videoId: {clicks, orders, gmv, title}}
+    """解析「热门内容 / 인기 페이지」CSV
+    → {videoId: {clicks, orders, gmv, title, pids}}
 
+    pids = 这条视频实际挂的商品ID（报表「태그가 지정된 SKU ID」列，ko前缀已剥离）。
     只保留 wanted_ids（系统已登记）的视频，24万行大文件也只挑出相关的几十行。
     表头动态定位，兼容中文/韩文表头（韩文映射由 PC.KR2ZH 提供，2026-09-02）。
     """
@@ -53,6 +55,12 @@ def parse_content_csv(data, wanted_ids=None):
             return None
         return PC._f(row.get(col))
 
+    def _opt_list(row, col):
+        """列存在→解析成ID列表；列不存在→None（不覆盖已登记的挂品）"""
+        if PC.CANON_FIELDS.get(col) not in have:
+            return None
+        return PC.parse_tagged_pids(row.get(col))
+
     reader = csv.DictReader(io.StringIO("\n".join(
         PC._rewrite_header(lines, header_idx))))
     out = {}
@@ -66,6 +74,7 @@ def parse_content_csv(data, wanted_ids=None):
             "clicks": _opt(row, "点击次数"),
             "orders": _opt(row, "订单数"),
             "gmv": _opt(row, "销售总额"),
+            "pids": _opt_list(row, "链接的 SKU ID"),
             "title": (row.get("内容标题") or "").strip()[:60],
         }
     return out
@@ -93,6 +102,9 @@ def run_direct_import(content_bytes, product_bytes, closed_recs, store,
         "kol_empty": [网红...],          # 无任何视频匹配的网红（网红维度为0）
         "written_kols": n,
         "has_api_key": bool,
+        "tagged_videos": n, "tagged_total": n,  # 抓到挂品的视频数 / 挂品ID总数
+        "tagged_extra": [(网红, n, [pid])],     # 视频挂了选品清单外的商品
+        "sel_untagged": [(网红, n, [pid])],     # 选品清单里的商品没被任何视频挂
       }
     """
     def _prog(txt, done, total):
@@ -133,6 +145,8 @@ def run_direct_import(content_bytes, product_bytes, closed_recs, store,
         "prod_missing": prod_missing,
         "product_rows": len(product_map),
         "content_rows": len(content_map),
+        "tagged_videos": 0, "tagged_total": 0,
+        "tagged_extra": [], "sel_untagged": [],
     }
 
     total = len(closed_recs)
@@ -169,7 +183,13 @@ def run_direct_import(content_bytes, product_bytes, closed_recs, store,
                                ("gmv", "gmv")):
                     if hit.get(col) is not None:
                         v[k] = round(hit[col], 2)
-                # ③ CPM = 报价($) ÷ 播放(API) × 1000（播放为0记0）
+                # ③ 挂品：报表「태그가 지정된 SKU ID」→ 商品ID串写进视频子表
+                #（缺列时为 None → 保留原有 product_ids，不覆盖）
+                if hit.get("pids") is not None:
+                    v["product_ids"] = ",".join(hit["pids"])
+                    report["tagged_videos"] += 1
+                    report["tagged_total"] += len(hit["pids"])
+                # ④ CPM = 报价($) ÷ 播放(API) × 1000（播放为0记0）
                 views = int(v.get("views") or 0)
                 v["cpm"] = round(price_usd / views * 1000, 2) \
                     if (price_usd and views) else 0
@@ -181,6 +201,29 @@ def run_direct_import(content_bytes, product_bytes, closed_recs, store,
 
         if vids and content_provided and kol_matched == 0:
             report["kol_empty"].append(r["name"])
+
+        # ---------------- 挂品 vs 选品 对账 ----------------
+        # 多挂 = 视频挂了选品清单外的商品；未挂 = 清单内商品没被任何视频挂上。
+        # 口径提醒：内容报表的销售额是「整条视频」的，拆不到单个商品，
+        # 单商品成交额仍只能来自「链接商品」报表。
+        if content_provided and kol_matched:
+            tagged = set()
+            for vv in new_videos:
+                tagged |= {PC._norm_pid(p)
+                           for p in str(vv.get("product_ids") or "").split(",")
+                           if p.strip()}
+            tagged.discard("")
+            selected = {PC._norm_pid(x) for x in r.get("product_list") or []}
+            selected |= {str(p.get("pid") or "")
+                         for p in r.get("products") or []}
+            selected.discard("")
+            extra = sorted(tagged - selected)
+            untagged = sorted(selected - tagged)
+            if extra:
+                report["tagged_extra"].append((r["name"], len(extra), extra))
+            if untagged:
+                report["sel_untagged"].append((r["name"], len(untagged),
+                                               untagged))
 
         # ---------------- 商品维度 ----------------
         new_products = []
