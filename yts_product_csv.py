@@ -43,6 +43,25 @@ def _norm_pid(s: str) -> str:
     return m.group(1) if m else ""
 
 
+def parse_tagged_pids(raw: str) -> list:
+    """「태그가 지정된 SKU ID / 链接的 SKU ID」单元格 → 商品ID列表。
+
+    内容报表里每行视频挂了哪些商品，格式为 "ko+商品ID"，逗号分隔：
+      ko1005012742438597, ko1005012430305824, ...
+    去 ko 前缀取纯数字后按原顺序去重；空值/占位符（—）→ []。
+    """
+    s = str(raw or "").strip()
+    if not s or s in ("—", "-", "–"):
+        return []
+    out, seen = [], set()
+    for tok in re.split(r"[,;|\s]+", s):
+        pid = _norm_pid(tok)
+        if pid and pid not in seen:
+            seen.add(pid)
+            out.append(pid)
+    return out
+
+
 def _f(v, default=0.0):
     try:
         return float(v)
