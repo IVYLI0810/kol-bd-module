@@ -1189,23 +1189,8 @@ def _edit_info_form(cid, c):
 
 
 # ---------------------------------------------------------------------------
-# 日程 Timeline（详情页右栏 + 编辑 + 催稿文案）
+# 日程 Timeline（详情页编辑 + 催稿文案）
 # ---------------------------------------------------------------------------
-def _tl_items(ms):
-    """里程碑列表 → theme.timeline_card 的 items"""
-    items = []
-    for m in ms:
-        cn = (m.get("cn") or "").strip()
-        span = TL.format_span(m)
-        items.append({
-            "label": esc(m.get("ko") or cn or "（미정）"),
-            "note": esc(m.get("note") or ""),
-            "meta": f"{esc(span)}　{esc(cn)}" if cn else esc(span),
-            "state": TL.state_of(m),
-        })
-    return items
-
-
 def _tl_draft(cid, c):
     """编辑草稿：首次打开用库里的日程，库里为空则给默认五段节点。
     每行带一个稳定 _uid，增删行时 Streamlit 控件 key 不会错位。"""
@@ -1338,6 +1323,158 @@ def _timeline_copy_panel(cid, c, ms):
     m2.code(body or "", language="text")
 
 
+def _ms_pick(ms, cn):
+    """按中文名取里程碑；不存在时返回同结构空节点（日期未填）。"""
+    for m in ms:
+        if str(m.get("cn") or "").strip() == cn:
+            return m
+    return {"ko": "", "cn": cn, "from": "", "to": "", "note": "", "done": False}
+
+
+def _set_ms_done(cid, c, cn, done):
+    """把某节点的「완료」打勾/取消（与日历三态上色同一数据源）。
+    老记录缺该节点时按默认五节点补一行，保证按钮永远写得进去。"""
+    rows = TL.normalize(c.get("timeline"))
+    hit = False
+    for m in rows:
+        if str(m.get("cn") or "").strip() == cn:
+            m["done"] = bool(done)
+            hit = True
+    if not hit:
+        base = [m for m in TL.default_rows(c.get("plan_month") or "")
+                if str(m.get("cn") or "").strip() == cn]
+        for m in base:
+            m["done"] = bool(done)
+        rows = TL.normalize(rows + base)
+    store.update_timeline(cid, rows)
+
+
+def _stage_banner(idx, ko, cn, date_txt, state):
+    """履约主轴一个阶段的横幅：done 绿 / doing 粉 / todo 灰。"""
+    bg, fg, icon, lab = {
+        "done": ("#e8f5e9", "#1e7e34", "✅", "已完成"),
+        "doing": ("#fdeef4", "#d6336c", "🔵", "进行中"),
+        "todo": ("#f4f4f6", "#98989d", "⬜", "未开始"),
+    }[state]
+    st.markdown(
+        f'<div style="background:{bg};border-radius:10px;padding:7px 14px;'
+        f'margin:0 0 10px;display:flex;justify-content:space-between;'
+        f'align-items:center;gap:10px">'
+        f'<span style="color:{fg};font-weight:700;font-size:14.5px">{icon} '
+        f'STEP {idx} · {esc(ko)}'
+        f'<span style="font-weight:500"> · {esc(cn)}</span></span>'
+        f'<span style="color:{fg};font-size:12.5px;font-weight:600;'
+        f'white-space:nowrap">{esc(date_txt)} · {lab}</span></div>',
+        unsafe_allow_html=True)
+
+
+def _render_stages(cid, c):
+    """右侧 2/3 主体：timeline 五节点 × 履约操作合并成一条 5 阶段主轴。
+    每个阶段 = 彩色横幅（节点名 + 日程日期 + 完成状态）+ 该阶段的操作模块；
+    阶段整卡完成变绿，日期改在「🗓 编辑日程」（左栏），两处日历同步变色。"""
+    ms = TL.normalize(c.get("timeline"))
+    branches = c["branches"]
+    rs = c["review_status"]
+    s1 = (bool(branches.get("guideline")) and bool(branches.get("gmc"))
+          and c["order_done"] and c["received"])
+    s2 = bool(c["video_url"]) or rs in ("已通过", "复审通过")
+    s3 = rs in ("已通过", "复审通过")
+    s4 = bool(_ms_pick(ms, "终稿交付").get("done"))
+    s5 = bool(c["is_closed"])
+    states, _cur = [], False
+    for _d in (s1, s2, s3, s4, s5):
+        if _d:
+            states.append("done")
+        elif not _cur:
+            states.append("doing")
+            _cur = True
+        else:
+            states.append("todo")
+
+    def _dt(cn):
+        m = _ms_pick(ms, cn)
+        f, t = m.get("from"), m.get("to")
+        if f and t and f != t:
+            return f"{f[5:]} ~ {t[5:]}"
+        return t or f or "日期未填"
+
+    st.markdown(T.sub("🧭 履约主轴 · 5단계"
+                      '<span style="font-size:12px;color:#98989d;font-weight:500">'
+                      '　日程节点 + 操作合一 · 完成变绿 · 日期在左栏「编辑日程」改</span>'),
+                unsafe_allow_html=True)
+
+    # ---- STEP 1 제품 선정 및 구매 · 选品与采购 ----
+    with st.container(border=True):
+        _stage_banner(1, "제품 선정 및 구매", "选品与采购",
+                      _dt("选品与采购"), states[0])
+        _render_actions(cid, c, 1)   # 发 Guide / GMC 校验（含生成工具、选品清单）
+        _render_actions(cid, c, 2)   # 下单（内联行）
+        _render_actions(cid, c, 3)   # 收货（内联行）
+
+    # ---- STEP 2 가편본 전달 · 初稿交付 ----
+    with st.container(border=True):
+        _stage_banner(2, "가편본 전달", "初稿交付", _dt("初稿交付"), states[1])
+        with st.expander("🎬 拍摄状态（拍摄完成后才能提交初稿）",
+                         expanded=c["shoot_status"] != "已完成"):
+            _render_actions(cid, c, 4)
+        _render_actions(cid, c, 5)   # 提交审核：初稿（审核）链接录入/更换
+
+    # ---- STEP 3 가편본 피드백 · 初稿反馈 ----
+    with st.container(border=True):
+        _stage_banner(3, "가편본 피드백", "初稿反馈", _dt("初稿反馈"), states[2])
+        _render_actions(cid, c, 6)   # 审核结果 / 驳回复审 / 跳过审核 / 审核历史
+        _fb_old = _ms_pick(ms, "初稿反馈").get("note") or ""
+        _fb = st.text_input("反馈意见（通过与否的备注 · 保存后日历悬停可见）",
+                            value=_fb_old, key=f"fbnote_{cid}")
+        if st.button("💾 保存反馈意见", key=f"fbsave_{cid}",
+                     disabled=_fb.strip() == _fb_old):
+            _rows = TL.normalize(c.get("timeline"))
+            for m in _rows:
+                if str(m.get("cn") or "").strip() == "初稿反馈":
+                    m["note"] = _fb.strip()
+            store.update_timeline(cid, _rows)
+            st.toast("反馈意见已保存到「初稿反馈」节点")
+            st.rerun()
+
+    # ---- STEP 4 최종본 전달 · 终稿交付（确认 Shopping tag） ----
+    with st.container(border=True):
+        _stage_banner(4, "최종본 전달", "终稿交付", _dt("终稿交付"), states[3])
+        st.caption("应挂链接 = STEP 1 选品经 GMC 校验后的链接；"
+                   "终稿发布前确认视频里已正确挂上 Shopping tag")
+        _pl = c.get("product_list") or []
+        if _pl:
+            _links = "".join(
+                f'<li style="margin:2px 0"><a class="yts-link" href="{esc(p)}" '
+                f'target="_blank">{esc(p)}</a></li>' for p in _pl)
+            st.markdown(f'<ul style="margin:0 0 10px;padding-left:20px;'
+                        f'font-size:12.5px;word-break:break-all">{_links}</ul>',
+                        unsafe_allow_html=True)
+        else:
+            st.caption("暂无选品清单 —— 先在 STEP 1「选品 + GMC 校验」里保存")
+        if not s4:
+            if st.button("✅ 确认已挂 Shopping Tag", key=f"tagok_{cid}",
+                         type="primary", use_container_width=True):
+                _set_ms_done(cid, c, "终稿交付", True)
+                st.toast("已确认挂 tag · STEP 4 变绿，日历同步")
+                st.rerun()
+        else:
+            _u1, _u2 = st.columns([3, 1])
+            _u1.markdown(f'当前状态：{T.badge("已确认挂tag")}',
+                         unsafe_allow_html=True)
+            if _u2.button("↩ 撤销确认", key=f"tagundo_{cid}",
+                          use_container_width=True):
+                _set_ms_done(cid, c, "终稿交付", False)
+                st.rerun()
+
+    # ---- STEP 5 업로드 · 上传闭环 ----
+    with st.container(border=True):
+        _stage_banner(5, "업로드", "上传 · 闭环", _dt("视频上传"), states[4])
+        _up_d = TL.due_date(_ms_pick(ms, "视频上传"))
+        st.caption("最终视频链接以闭环登记为准（覆盖初稿链接）；每条视频可关联商品；"
+                   f"投放日期自动取上传节点日期：{_up_d or '未填'}，无需手填")
+        _render_actions(cid, c, 7)   # 视频登记（链接+关联商品）/ 投放选择 / 闭环
+
+
 def page_detail(collab_id):
     _from = st.session_state.get("detail_from", "activity")
     _back_labels = {"activity": "⬅ 返回活动",
@@ -1403,41 +1540,52 @@ def page_detail(collab_id):
         with st.spinner("正在同步频道播放数据…"):
             yt = YT.fetch_stats(_yt_cid)
     fol = c.get("followers") or (yt or {}).get("subscribers") or 0
-    # 双垂类展示：🎬 内容垂类（拍什么） / 🛍 带货垂类（卖什么）
     _cv = (c.get("category") or "").strip()
     _cc = (c.get("sales_category") or "").strip()
-    if _cv and _cc:
-        _cat_html = (f'<div style="line-height:1.55">🎬 {esc(_cv)}<br>'
-                     f'🛍 {esc(_cc)}</div>')
-    else:
-        _cat_html = esc(_cv or _cc or "-")
     price_on = bool(c.get("price"))
 
-    _colL, _colR = st.columns([1, 1], gap="medium")
+    # ---- 左 1/3 网红信息 · 右 2/3 履约主轴（timeline 5节点 × 履约操作合体） ----
+    _colL, _colR = st.columns([1, 2], gap="medium")
     with _colL:
-        st.markdown(T.sub("基本信息 · 기본 정보"), unsafe_allow_html=True)
-        st.markdown(T.stats_row([
-            ("报价（韩币）",
-             f"₩{int(c['price']):,}" if price_on else "未填",
-             "c-pink" if price_on else "c-amber"),
-            ("上线月份", esc(c.get("plan_month") or "-"), "c-purple"),
-        ]), unsafe_allow_html=True)
-        st.markdown(T.stats_row([
-            ("粉丝量", f"{fol:,}", "c-pink"),
-            ("垂类（内容 / 带货）", _cat_html, "c-purple"),
-        ]), unsafe_allow_html=True)
-        st.markdown(T.stats_row([
-            ("长视频总播放", f'{yt["long_views"]:,}' if yt else "-", "c-green"),
-            ("短视频总播放", f'{yt["short_views"]:,}' if yt else "-", "c-amber"),
-        ]), unsafe_allow_html=True)
-        st.markdown(T.stats_row([
-            ("交稿截止", esc(c.get("submit_deadline") or "-"), "c-green"),
-            ("联系邮箱",
-             f'<span style="font-size:12px;font-weight:600;'
-             f'word-break:break-all">{esc(c["email"])}</span>'
-             if c.get("email") else "未填",
-             "c-green" if c.get("email") else "c-amber"),
-        ]), unsafe_allow_html=True)
+        st.markdown(T.sub("🧑 网红信息 · 기본 정보"), unsafe_allow_html=True)
+
+        def _irow(k, v, weak=False):
+            return ('<tr><td style="padding:4px 10px 4px 0;color:#86868b;'
+                    'font-size:12.5px;white-space:nowrap;vertical-align:top">'
+                    f'{k}</td><td style="padding:4px 0;font-size:13.5px;'
+                    'font-weight:600;word-break:break-all;color:'
+                    f'{"#c7c7cc" if weak else "#1d1d1f"}">{v}</td></tr>')
+
+        _irows = [
+            _irow("报价（韩币）",
+                  f"₩{int(c['price']):,}" if price_on else "未填", not price_on),
+            _irow("上线月份", esc(c.get("plan_month") or "-"),
+                  not c.get("plan_month")),
+            _irow("粉丝量", f"{fol:,}", not fol),
+            _irow("🎬 内容垂类", esc(_cv or "-"), not _cv),
+            _irow("🛍 带货垂类", esc(_cc or "-"), not _cc),
+            _irow("长视频播放", f'{yt["long_views"]:,}' if yt else "-", not yt),
+            _irow("短视频播放", f'{yt["short_views"]:,}' if yt else "-", not yt),
+            _irow("交稿截止", esc(c.get("submit_deadline") or "-"),
+                  not c.get("submit_deadline")),
+            _irow("联系邮箱", esc(c["email"]) if c.get("email") else "未填",
+                  not c.get("email")),
+        ]
+        if c.get("channel_url"):
+            _irows.append(_irow(
+                "频道", f'<a class="yts-link" href="{esc(c["channel_url"])}" '
+                f'target="_blank">主页↗</a>'))
+        if c.get("group_link"):
+            _irows.append(_irow(
+                "群", f'<a class="yts-link" href="{esc(c["group_link"])}" '
+                f'target="_blank">链接↗</a>'))
+        if c.get("notes"):
+            _irows.append(_irow("备注", esc(c["notes"])))
+        st.markdown('<div style="background:#fff;border:1px solid #ececf0;'
+                    'border-radius:14px;padding:12px 14px;margin-bottom:10px">'
+                    '<table style="width:100%;border-collapse:collapse">'
+                    + "".join(_irows) + "</table></div>",
+                    unsafe_allow_html=True)
         # 重新抓取频道数据：新增/直接进履约时没抓到粉丝（显示 0），或粉丝后来变了，
         # 在这里点一下即可按频道重新拉取真实粉丝数（并顺带回填空昵称/邮箱、补正频道ID）
         if st.button("🔄 重新抓取频道数据（粉丝/播放）",
@@ -1460,31 +1608,6 @@ def page_detail(collab_id):
             st.rerun()
         if not YT.get_key():
             st.caption("配置 YOUTUBE_API_KEY 后自动同步长/短总播放（缓存 7 天）")
-        _meta = []
-        if c.get("channel_url"):
-            _meta.append(f'频道 <a class="yts-link" href="{esc(c["channel_url"])}" '
-                         f'target="_blank">主页↗</a>')
-        if c.get("group_link"):
-            _meta.append(f'群 <a class="yts-link" href="{esc(c["group_link"])}" '
-                         f'target="_blank">链接↗</a>')
-        if c.get("notes"):
-            _meta.append(f'备注：{esc(c["notes"])}')
-        if _meta:
-            st.markdown('<div style="font-size:12.5px;font-weight:500;'
-                        'color:#86868b;margin:-8px 0 10px">'
-                        + "　·　".join(_meta) + "</div>",
-                        unsafe_allow_html=True)
-
-    with _colR:
-        _ms = TL.normalize(c.get("timeline"))
-        _n_over = sum(1 for m in _ms if TL.state_of(m) == "over")
-        _n_done = sum(1 for m in _ms if m.get("done"))
-        _cnt = f"共 {len(_ms)} 건"
-        if _ms:
-            _cnt += f" · 완료 {_n_done} · 逾期 {_n_over}" if _n_over \
-                else f" · 완료 {_n_done}"
-        st.markdown(T.timeline_card(_tl_items(_ms), count=_cnt),
-                    unsafe_allow_html=True)
         _tb1, _tb2 = st.columns(2)
         if _tb1.button("🗓 编辑日程", key=f"tledit_{collab_id}",
                       use_container_width=True):
@@ -1497,6 +1620,9 @@ def page_detail(collab_id):
             st.session_state[f"tlopen_c_{collab_id}"] = \
                 not st.session_state.get(f"tlopen_c_{collab_id}", False)
             st.rerun()
+
+    with _colR:
+        _render_stages(collab_id, c)
 
     if st.session_state.get(f"tlopen_{collab_id}"):
         with st.expander("🗓 编辑日程 · 일정 편집", expanded=True):
@@ -1528,49 +1654,13 @@ def page_detail(collab_id):
                              rs in ("已通过", "复审通过") and not c["is_closed"])),
     ]
     # 点节点展开对应详情：默认停在当前进行中的步骤
+    # （8步流程条已并入右侧履约主轴；steps/sel 仅供底部「危险区 · 回退」定位当前步骤）
     cur_default = next((i for i, (_, s) in enumerate(steps) if s == "doing"),
                        len(steps) - 1)
     sel = st.session_state.setdefault("detail_steps", {}) \
         .get(collab_id, cur_default)
     sel = max(0, min(sel, len(steps) - 1))
 
-    # ---- ⚡ 4 步速查：日常只盯 发Guide / GMC校验 / 提交审核 / 闭环 ----
-    # 前两个点了直接切换状态；后两个点了跳到对应步骤的操作区（常驻显示）。
-    _gd, _gmc = bool(branches.get("guideline")), bool(branches.get("gmc"))
-    _sub = bool(c["video_url"]) or rs in ("已通过", "复审通过")
-    _cls = bool(c["is_closed"])
-    _q1, _q2, _q3, _q4 = st.columns(4)
-    _q1.button("✅ 已发 Guide" if _gd else "⬜ 发 Guide",
-               key=f"qk_guide_{collab_id}", use_container_width=True,
-               type="secondary" if _gd else "primary",
-               on_click=store.set_branch,
-               args=(collab_id, "guideline", not _gd))
-    _q2.button("✅ GMC 已过" if _gmc else "⬜ GMC 校验",
-               key=f"qk_gmc_{collab_id}", use_container_width=True,
-               type="secondary" if _gmc else "primary",
-               on_click=store.set_branch,
-               args=(collab_id, "gmc", not _gmc))
-    _q3.button(("✅ 审核通过" if rs in ("已通过", "复审通过")
-                else "⏳ 审核中…" if _sub else "⬜ 提交审核"),
-               key=f"qk_sub_{collab_id}", use_container_width=True,
-               type="secondary" if _sub else "primary",
-               on_click=_set_detail_step,
-               args=(collab_id, 6 if _sub else 5))
-    _q4.button("✅ 已闭环" if _cls else "⬜ 闭环",
-               key=f"qk_cls_{collab_id}", use_container_width=True,
-               type="secondary" if _cls else "primary", disabled=_cls,
-               on_click=_set_detail_step, args=(collab_id, 7))
-
-    with st.expander("🧭 完整进度（8 步流程条）", expanded=False):
-        T.component_html(T.steps_bar(steps, selected=sel, nav_id=collab_id),
-                         height=68)
-        # 紧跟流程条的 8 个原生按钮：iframe JS 会隐藏它们，并在点节点时"按下"
-        # 对应按钮 → 轻量 rerun，不整页刷新
-        for i, (label, _state) in enumerate(steps):
-            st.button(label, key=f"stepnav{i}",
-                      on_click=_set_detail_step, args=(collab_id, i))
-
-    _render_actions(collab_id, c, sel)
     _render_danger_zone(collab_id, c, sel, steps)
 
 
@@ -1787,30 +1877,36 @@ def _render_actions(cid, c, step):
     elif step == 2:
         with st.container():
             st.markdown(T.ycard_open(), unsafe_allow_html=True)
-            st.markdown(T.sub("下单"), unsafe_allow_html=True)
             if not unlocked:
                 st.markdown(T.empty_hint("前期准备未完成，暂不可下单"),
                             unsafe_allow_html=True)
             else:
-                st.markdown(f'当前状态：{T.badge("已下单" if c["order_done"] else "未下单")}',
-                            unsafe_allow_html=True)
-                if st.button("📦 标记已下单", key="od", type="primary",
-                             disabled=c["order_done"]):
+                _o1, _o2 = st.columns([3, 1])
+                _o1.markdown(
+                    f'**📦 下单**　当前状态：'
+                    f'{T.badge("已下单" if c["order_done"] else "未下单")}',
+                    unsafe_allow_html=True)
+                if _o2.button("📦 标记已下单", key="od", type="primary",
+                              disabled=c["order_done"],
+                              use_container_width=True):
                     store.mark_order(cid)
                     st.rerun()
 
     elif step == 3:
         with st.container():
             st.markdown(T.ycard_open(), unsafe_allow_html=True)
-            st.markdown(T.sub("收货"), unsafe_allow_html=True)
             if not c["order_done"]:
                 st.markdown(T.empty_hint("先完成「下单」，才能标记收货"),
                             unsafe_allow_html=True)
             else:
-                st.markdown(f'当前状态：{T.badge("已收货" if c["received"] else "未收货")}',
-                            unsafe_allow_html=True)
-                if st.button("🏠 标记已收货", key="rv", type="primary",
-                             disabled=c["received"]):
+                _v1, _v2 = st.columns([3, 1])
+                _v1.markdown(
+                    f'**🏠 收货**　当前状态：'
+                    f'{T.badge("已收货" if c["received"] else "未收货")}',
+                    unsafe_allow_html=True)
+                if _v2.button("🏠 标记已收货", key="rv", type="primary",
+                              disabled=c["received"],
+                              use_container_width=True):
                     store.mark_received(cid)
                     st.rerun()
 
