@@ -235,8 +235,9 @@ def _global_css(root_big=True):
              '{max-width:1512px;margin-left:auto;margin-right:auto}'
              '</style>')
     if not root_big:
-        # 详情页一屏化：压缩元素间距（其余页面保持默认呼吸感）
-        st.markdown('<style>[data-testid="stVerticalBlock"]{gap:.5rem}'
+        # 详情页一屏化：压缩元素间距（其余页面保持默认呼吸感）；
+        # 第十一轮反馈「太紧凑」后从 .5rem 放宽到 .75rem（2K 屏仍一屏）
+        st.markdown('<style>[data-testid="stVerticalBlock"]{gap:.75rem}'
                     '.stMarkdown{margin-bottom:0}'
                     '[data-testid="stExpander"]{margin-bottom:-.3rem}'
                     '[data-testid="stTextInput"]{margin-bottom:0}</style>',
@@ -1032,7 +1033,7 @@ def page_activity():
         ]), unsafe_allow_html=True)
 
     # ---- 左右布局：日程日历在左、履约在右，各占一半 ----
-    left, right = st.columns([1, 1])
+    left, right = st.columns([1.45, 1])
 
     with left:
         # 🗓 我的日程日历：本月「初稿交付 / 视频上传」节点，紧凑网格不压字
@@ -1077,7 +1078,7 @@ def page_activity():
         for _wk in _weeks:
             _maxn = max(len(_events.get(d.strftime("%Y-%m-%d"), []))
                         for d in _wk)
-            _cellh = max(50, 24 + _maxn * 24)
+            _cellh = max(50, 22 + _maxn * 32)
             for _col, _d in zip(st.columns(7, gap="small"), _wk):
                 _ds = _d.strftime("%Y-%m-%d")
                 _out = (_d.month != int(_cal_m[5:7]))
@@ -1098,14 +1099,12 @@ def page_activity():
                         f'<div title="{esc(_node)} · {esc(_nm)} · 对接 {esc(_rc)}'
                         f' · {"已完成" if _done else ("逾期未完成" if _late else "未开始")}" '
                         f'style="border-left:3px solid {_scol};background:{_sbg};'
-                        f'border-radius:4px;padding:0 4px;margin-top:2px;'
-                        f'height:17px;line-height:17px;'
-                        f'white-space:nowrap;overflow:hidden;'
-                        f'text-overflow:ellipsis">'
-                        f'<span style="font-size:10px;color:{_ncol};'
+                        f'border-radius:4px;padding:1px 4px;margin-top:2px;'
+                        f'line-height:13px">'
+                        f'<span style="font-size:9px;color:{_ncol};'
                         f'font-weight:700">'
                         f'{"✓" if _done else ""}{_CAL_TAG[_node]}</span> '
-                        f'<span style="font-size:11px;font-weight:700">'
+                        f'<span style="font-size:10px;font-weight:700">'
                         f'{esc(_nm)}</span></div>')
                 _col.markdown(
                     f'<div style="background:{_bg};border:1px solid {_bd};'
