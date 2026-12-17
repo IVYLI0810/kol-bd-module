@@ -1912,25 +1912,34 @@ def _gmc_fetch(ids, ts):
 
 
 def _gmc_korean(results):
-    """韩语话术：可直接发给网红的挂 tag 校验结果（与本地工具同版文案）"""
-    passed = [(i, t) for i, s, t in results if s == "pass"]
-    failed = [(i, t) for i, s, t in results if s != "pass"]
+    """韩语话术：可直接发给网红的挂 tag 校验结果（与本地工具同版文案）。
+    清单给「带 ID 的纯链接」，并告知挂 tag 时也要搜该纯链接。"""
+    passed = [i for i, s, t in results if s == "pass"]
+    failed = [i for i, s, t in results if s != "pass"]
+    link = lambda i: "https://www.aliexpress.com/item/%s.html" % i
     lines = ["크리에이터님, 안녕하세요!",
              "영상에 태그 예정이신 상품들의 GMC 등록 여부를 확인했습니다. "
              "결과 공유드려요.", ""]
     if passed:
         lines.append("✅ 태그 가능한 상품 (%d개):" % len(passed))
-        lines += ["%d. %s" % (n, t or ("상품 ID " + i))
-                  for n, (i, t) in enumerate(passed, 1)]
+        lines += ["%d. %s" % (n, link(i))
+                  for n, i in enumerate(passed, 1)]
         lines.append("")
     if failed:
         lines.append("❌ 태그 불가 상품 (%d개):" % len(failed))
-        lines += ["%d. %s" % (n, t or ("상품 ID " + i))
-                  for n, (i, t) in enumerate(failed, 1)]
+        lines += ["%d. %s" % (n, link(i))
+                  for n, i in enumerate(failed, 1)]
         lines += ["", "태그 불가 상품은 GMC에 등록되어 있지 않아 "
                       "제품 태그가 걸리지 않습니다.",
                   "해당 상품은 설명란에 일반 구매 링크로 넣어주시거나, "
-                  "태그 가능한 상품으로 교체해서 진행 부탁드립니다!"]
+                  "태그 가능한 상품으로 교체해서 진행 부탁드립니다!", ""]
+    if passed:
+        lines += ["📌 태그 다는 방법: 제품 태그를 추가하실 때는 "
+                  "위에 안내드린 순수 상품 링크(상품 ID가 포함된 링크)를 "
+                  "검색창에 그대로 붙여넣어 검색하신 후, "
+                  "나오는 상품으로 태그를 걸어주세요.",
+                  "공유 단축 링크 등 다른 형태로 검색하시면 "
+                  "상품이 찾지 않을 수 있습니다."]
     return "\n".join(lines)
 
 
@@ -1947,7 +1956,8 @@ def _gmc_dialog(cid):
         s = (byid.get(i) or {}).get("status", "pending")
         mark = {"pass": "✅ 可挂 tag", "fail": "❌ 无法挂 tag",
                 "unknown": "⚠️ 未识别·请人工复核"}.get(s, "⏳ 校验中")
-        rows.append([f"`{i}`", mark, esc((byid.get(i) or {}).get("title") or "")])
+        rows.append([f"`{i}`", mark,
+                     esc((byid.get(i) or {}).get("title") or "—")])
     st.markdown(T.table(["商品 ID", "校验结果", "商品名"], rows),
                 unsafe_allow_html=True)
     if pending:
@@ -1957,7 +1967,7 @@ def _gmc_dialog(cid):
         if _waited > 90:
             st.warning("超过 90 秒仍无结果：请确认本机终端正在跑 "
                        "`python3 gmc_verify.py --watch`，且 Safari 已登录 GMC")
-        time.sleep(4)
+        time.sleep(2)
         st.rerun()
     results = [(i, (byid.get(i) or {}).get("status", "unknown"),
                 (byid.get(i) or {}).get("title", "")) for i in ids]
