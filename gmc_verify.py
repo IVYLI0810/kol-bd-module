@@ -112,33 +112,61 @@ end tell''' % (REPORT_URL, osa_str(js))
     return osa(script)
 
 
+def _read():
+    try:
+        return json.loads(gmc_js(JS_READ))
+    except (json.JSONDecodeError, RuntimeError):
+        return None
+
+
+def _sig(d):
+    return (tuple(h["id"] for h in d.get("hits", [])), bool(d.get("none")))
+
+
 def verify_one(pid):
     """返回 (state, title)。state: PASS / FAIL / UNKNOWN"""
-    r = gmc_js(js_type(""))
+    # 先读一次当前页面状态作签名：插入新搜索后读到相同签名说明还是上一轮
+    # 的旧结果（报表重载需要几秒），跳过不判，避免把旧结果当新结果
+    pre = _read()
+    # select+insertText 一步顶替旧内容：比「先清空再输入」省一次 osascript 和 1 秒等待
+    r = gmc_js(js_type(pid))
     if r == "NOINPUT":
         return "NOINPUT", ""
-    time.sleep(1)
-    gmc_js(js_type(pid))
-    for wait in (5, 4, 5):
+    last = None
+    prev = None
+    for wait in (1.5, 1.5, 1.5, 1.5, 2, 2, 2, 2):
         time.sleep(wait)
-        raw = gmc_js(JS_READ)
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
+        d = _read()
+        if d is None:
             continue
-        for h in data.get("hits", []):
-            if h["id"] == pid:
-                if not h["title"]:
-                    time.sleep(3)
-                    try:
-                        d2 = json.loads(gmc_js(JS_READ))
-                        for h2 in d2.get("hits", []):
-                            if h2["id"] == pid and h2["title"]:
-                                return "PASS", h2["title"]
-                    except (json.JSONDecodeError, RuntimeError):
-                        pass
-                return "PASS", h["title"]
-        if data.get("none") and not data.get("hits"):
+        last = d
+        s = _sig(d)
+        if pre is not None and s == _sig(pre):
+            prev = None
+            continue
+        hit = next((h for h in d.get("hits", []) if h["id"] == pid), None)
+        if hit:
+            title = hit["title"]
+            if not title:
+                # 商品名比结果行晚一点渲染，补一次读取；话术只用链接不受影响
+                time.sleep(1.5)
+                d2 = _read()
+                for h2 in (d2 or {}).get("hits", []):
+                    if h2["id"] == pid and h2["title"]:
+                        title = h2["title"]
+            return "PASS", title
+        if d.get("none") and not d.get("hits"):
+            return "FAIL", ""
+        # 搜索是模糊匹配：查不存在的 ID 也会回一堆别的商品；结果稳定两轮
+        # 仍无精确命中 = 该商品不在可挂 tag 池里
+        if d.get("hits") and prev == s:
+            return "FAIL", ""
+        prev = s
+    if last is not None:
+        hit = next((h for h in last.get("hits", []) if h["id"] == pid), None)
+        if hit:
+            return "PASS", hit["title"]
+        if last.get("hits") or last.get("none"):
             return "FAIL", ""
     return "UNKNOWN", ""
 
@@ -178,7 +206,7 @@ def watch():
                    {"status": st_map, "title": title,
                     "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
             print("%s  %s  %s" % (pid, st_map, title))
-        time.sleep(4 if rows else 5)
+        time.sleep(2 if rows else 3)
 
 
 def _ids_from_line(ln):
@@ -241,8 +269,10 @@ def resolve_alias(url):
 
 
 def korean_report(results):
-    passed = [(i, t) for i, s, t in results if s == "PASS"]
-    failed = [(i, t) for i, s, t in results if s != "PASS"]
+    """韩语话术：清单给「带 ID 的纯链接」，并告知挂 tag 时也要搜该纯链接。"""
+    passed = [i for i, s, t in results if s == "PASS"]
+    failed = [i for i, s, t in results if s != "PASS"]
+    link = lambda i: "https://www.aliexpress.com/item/%s.html" % i
     lines = []
     lines.append("크리에이터님, 안녕하세요!")
     lines.append("영상에 태그 예정이신 상품들의 GMC 등록 여부를 확인했습니다. "
@@ -250,18 +280,26 @@ def korean_report(results):
     lines.append("")
     if passed:
         lines.append("✅ 태그 가능한 상품 (%d개):" % len(passed))
-        for n, (i, t) in enumerate(passed, 1):
-            lines.append("%d. %s" % (n, t or ("상품 ID " + i)))
+        for n, i in enumerate(passed, 1):
+            lines.append("%d. %s" % (n, link(i)))
         lines.append("")
     if failed:
         lines.append("❌ 태그 불가 상품 (%d개):" % len(failed))
-        for n, (i, t) in enumerate(failed, 1):
-            lines.append("%d. %s" % (n, t or ("상품 ID " + i)))
+        for n, i in enumerate(failed, 1):
+            lines.append("%d. %s" % (n, link(i)))
         lines.append("")
         lines.append("태그 불가 상품은 GMC에 등록되어 있지 않아 "
                      "제품 태그가 걸리지 않습니다.")
         lines.append("해당 상품은 설명란에 일반 구매 링크로 넣어주시거나, "
                      "태그 가능한 상품으로 교체해서 진행 부탁드립니다!")
+        lines.append("")
+    if passed:
+        lines.append("📌 태그 다는 방법: 제품 태그를 추가하실 때는 "
+                     "위에 안내드린 순수 상품 링크(상품 ID가 포함된 링크)를 "
+                     "검색창에 그대로 붙여넣어 검색하신 후, "
+                     "나오는 상품으로 태그를 걸어주세요.")
+        lines.append("공유 단축 링크 등 다른 형태로 검색하시면 "
+                     "상품이 찾지 않을 수 있습니다.")
     return "\n".join(lines)
 
 
