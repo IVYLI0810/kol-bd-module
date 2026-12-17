@@ -8,9 +8,10 @@ import re
 import threading
 import time
 from datetime import datetime, timedelta
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import pandas as pd
+import requests
 import streamlit as st
 
 from yts_yida_store import get_yts_store, YidaFetchError
@@ -1766,6 +1767,8 @@ def page_detail(collab_id):
 
     with _colR:
         _render_timeline(collab_id, c)
+    if st.session_state.get(f"gmc_open_{collab_id}"):
+        _gmc_dialog(collab_id)
 
     if st.session_state.get(f"tlopen_{collab_id}"):
         with st.expander("🗓 编辑日程 · 일정 편집", expanded=True):
@@ -1891,6 +1894,86 @@ def _render_danger_zone(cid, c, sel, steps):
                      go("activity")), danger=True)
 
 
+def _gmc_active():
+    return getattr(store, "backend", "") == "supabase"
+
+
+def _gmc_enqueue(cid, ids, ts):
+    body = [{"product_id": i, "collab_id": cid or "", "status": "pending",
+             "title": "", "requested_at": ts, "checked_at": ""} for i in ids]
+    return store._req("POST", "gmc_queue", body=body, prefer="return=minimal")
+
+
+def _gmc_fetch(ids, ts):
+    return store._req("GET", "gmc_queue", params={
+        "select": "product_id,status,title",
+        "product_id": f"in.({','.join(ids)})",
+        "requested_at": f"eq.{ts}"}) or []
+
+
+def _gmc_korean(results):
+    """韩语话术：可直接发给网红的挂 tag 校验结果（与本地工具同版文案）"""
+    passed = [(i, t) for i, s, t in results if s == "pass"]
+    failed = [(i, t) for i, s, t in results if s != "pass"]
+    lines = ["크리에이터님, 안녕하세요!",
+             "영상에 태그 예정이신 상품들의 GMC 등록 여부를 확인했습니다. "
+             "결과 공유드려요.", ""]
+    if passed:
+        lines.append("✅ 태그 가능한 상품 (%d개):" % len(passed))
+        lines += ["%d. %s" % (n, t or ("상품 ID " + i))
+                  for n, (i, t) in enumerate(passed, 1)]
+        lines.append("")
+    if failed:
+        lines.append("❌ 태그 불가 상품 (%d개):" % len(failed))
+        lines += ["%d. %s" % (n, t or ("상품 ID " + i))
+                  for n, (i, t) in enumerate(failed, 1)]
+        lines += ["", "태그 불가 상품은 GMC에 등록되어 있지 않아 "
+                      "제품 태그가 걸리지 않습니다.",
+                  "해당 상품은 설명란에 일반 구매 링크로 넣어주시거나, "
+                  "태그 가능한 상품으로 교체해서 진행 부탁드립니다!"]
+    return "\n".join(lines)
+
+
+@st.dialog("🛍 GMC 挂 tag 校验结果", width="large")
+def _gmc_dialog(cid):
+    ts, ids = st.session_state[f"gmc_batch_{cid}"]
+    byid = {r["product_id"]: r for r in _gmc_fetch(ids, ts)}
+    pending = [i for i in ids
+               if (byid.get(i) or {}).get("status", "pending") == "pending"]
+    st.caption("校验在你电脑上的本地程序（gmc_verify.py --watch）里借 Safari 的 "
+               "GMC 登录态执行；结果写回后本弹窗自动刷新，不用手动刷页面")
+    rows = []
+    for i in ids:
+        s = (byid.get(i) or {}).get("status", "pending")
+        mark = {"pass": "✅ 可挂 tag", "fail": "❌ 无法挂 tag",
+                "unknown": "⚠️ 未识别·请人工复核"}.get(s, "⏳ 校验中")
+        rows.append([f"`{i}`", mark, esc((byid.get(i) or {}).get("title") or "")])
+    st.markdown(T.table(["商品 ID", "校验结果", "商品名"], rows),
+                unsafe_allow_html=True)
+    if pending:
+        _waited = (datetime.now() -
+                   datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")).total_seconds()
+        st.info("等待本地校验程序接单… 保持本页打开，出结果会自动弹出")
+        if _waited > 90:
+            st.warning("超过 90 秒仍无结果：请确认本机终端正在跑 "
+                       "`python3 gmc_verify.py --watch`，且 Safari 已登录 GMC")
+        time.sleep(4)
+        st.rerun()
+    results = [(i, (byid.get(i) or {}).get("status", "unknown"),
+                (byid.get(i) or {}).get("title", "")) for i in ids]
+    st.markdown(T.sub("韩语话术（可直接发给网红）"), unsafe_allow_html=True)
+    with st.expander("📋 查看 / 复制话术", expanded=True):
+        st.code(_gmc_korean(results), language=None)
+    st.download_button("⬇ 下载话术 .txt",
+                       _gmc_korean(results).encode("utf-8"),
+                       file_name="gmc_결과_%s.txt" % ts.replace("-", "").replace(
+                           " ", "_").replace(":", ""),
+                       key=f"gmc_dl_{cid}")
+    if st.button("关闭", key=f"gmc_close_{cid}", use_container_width=True):
+        st.session_state.pop(f"gmc_open_{cid}", None)
+        st.rerun()
+
+
 def _prep_tools(cid, c, branches):
     """前期准备工具（时间轴 STEP 1 用）：选品清单 + GMC 校验。
     默认折叠保证详情页一屏。"""
@@ -1905,21 +1988,98 @@ def _prep_tools(cid, c, branches):
                                      if p.strip()])
             st.toast("清单已保存")
             st.rerun()
-def _extract_offer_id(url_or_id: str) -> str:
-    """从商品链接/offerId参数/裸ID中提取商品ID；无法提取返回空串。
-    （原 GMC.extract_offer_id 的本地实现，GMC 模块下线后保留此工具函数）"""
-    s = str(url_or_id or "").strip()
-    if not s:
+
+    # ---- GMC 挂 tag 在线校验：入队 → 本地程序借 Safari 校验 → 弹窗出结果 ----
+    # 显式 key：点「开始校验」触发 rerun 后折叠态不丢，免重开
+    with st.expander("🛍 GMC 挂 tag 校验 · 输入链接立即出结果",
+                     key=f"gmcexp_{cid}"):
+        gtxt = st.text_area("要校验的商品链接 / ID（每行一个 · 默认带出选品清单）",
+                            value="\n".join(c["product_list"]),
+                            key=f"gmctxt_{cid}", height=76,
+                            label_visibility="collapsed")
+        if st.button("🔍 开始校验并弹出结果", key=f"gmcco_{cid}",
+                     type="primary", use_container_width=True):
+            ids = []
+            with st.spinner("解析链接并入队…"):
+                for ln in gtxt.splitlines():
+                    pid = _extract_offer_id(ln)
+                    if pid and pid not in ids:
+                        ids.append(pid)
+            if not ids:
+                flash("warn", "没识别到商品 ID：每行放一个商品链接"
+                              "（a.aliexpress.com 短链会自动解析）或 10 位以上数字")
+                st.rerun()
+            if not _gmc_active():
+                flash("warn", "在线校验需要 Supabase 数据源；当前是演示/宜搭模式，"
+                              "请用本机 gmc_verify.py 直接校验")
+                st.rerun()
+            ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            try:
+                _gmc_enqueue(cid, ids, ts)
+            except Exception:
+                flash("warn", "校验队列表 gmc_queue 未建：请在 Supabase 控制台"
+                              "SQL 编辑器跑一次交付说明里的建表 SQL")
+                st.rerun()
+            st.session_state[f"gmc_batch_{cid}"] = (ts, ids)
+            st.session_state[f"gmc_open_{cid}"] = True
+            st.rerun()
+
+
+_UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                     "AppleWebKit/537.36 (KHTML, like Gecko) "
+                     "Chrome/126.0 Safari/537.36"}
+_LINK_CACHE = {}
+
+
+def _ae_host(u):
+    h = urlparse(u).hostname or ""
+    return h == "aliexpress.com" or h.endswith(".aliexpress.com")
+
+
+def _resolve_alias(url):
+    """网红常给 a.aliexpress.com/_xxx、s.click.aliexpress.com/e/_xxx 这类短链，
+    里面没有商品 ID：跟一次重定向拿最终商品页 URL。只信任全程 aliexpress.com
+    域内的跳转；失败返回空串。"""
+    m = re.search(r"https?://[^\s]+", url)
+    if not m or not _ae_host(m.group(0)):
         return ""
+    try:
+        r = requests.get(m.group(0), timeout=12, headers=_UA, stream=True)
+        hops = [h.url for h in r.history] + [r.url]
+        final = r.url
+        r.close()
+    except Exception:
+        return ""
+    if not all(_ae_host(u) for u in hops):
+        return ""
+    return final
+
+
+def _offer_id_direct(s):
     m = re.search(r"offerId=([\w-]+)", s)
     if m:
         return m.group(1)
-    m = re.search(r"/item/(\d+)", s)
+    m = re.search(r"/(?:item|i)/(\d+)", s)
     if m:
         return m.group(1)
     if re.fullmatch(r"[\w-]{4,}", s):
         return s
     return ""
+
+
+def _extract_offer_id(url_or_id: str) -> str:
+    """从商品链接/offerId参数/裸ID/短链（跟重定向）中提取商品ID；无法提取返回空串。
+    （原 GMC.extract_offer_id 的本地实现，GMC 模块下线后保留此工具函数）"""
+    s = str(url_or_id or "").strip()
+    if not s:
+        return ""
+    if s in _LINK_CACHE:
+        return _LINK_CACHE[s]
+    oid = _offer_id_direct(s)
+    if not oid and re.search(r"https?://", s):
+        oid = _offer_id_direct(_resolve_alias(s))
+    _LINK_CACHE[s] = oid
+    return oid
 
 
 def _offer_options(product_list):
