@@ -15,7 +15,6 @@ import streamlit as st
 
 from yts_yida_store import get_yts_store, YidaFetchError
 import yts_theme as T
-import yts_guide_gen as G
 import yts_roster as R
 import yts_yt_stats as YT
 import yts_timeline as TL
@@ -228,7 +227,13 @@ def _global_css(root_big=True):
              'transform:translateX(-50%);width:13px;height:13px;'
              'border-radius:50%;background:var(--dot,#d6336c);'
              'box-shadow:0 0 0 3px #fff}'
-             '.tlrail.last{bottom:auto;height:15px}</style>')
+             '.tlrail.last{bottom:auto;height:15px}'
+           # 跨屏一致：内容区限宽到笔记本满屏宽度并居中 —— 2K 外接屏不再把
+           # 行列拉宽，而是两侧留白，与笔记本版面比例完全一致；
+           # 详情页仍保持一屏不滚动
+           + '[data-testid="stAppViewContainer"] .block-container'
+             '{max-width:1512px;margin-left:auto;margin-right:auto}'
+             '</style>')
     if not root_big:
         # 详情页一屏化：压缩元素间距（其余页面保持默认呼吸感）
         st.markdown('<style>[data-testid="stVerticalBlock"]{gap:.5rem}'
@@ -1167,30 +1172,6 @@ def _set_detail_step(cid, i):
     st.session_state.setdefault("detail_steps", {})[cid] = i
 
 
-def _gen_guide(cid, c, req):
-    """调 AI 生成「定制选题&爆款逻辑」，组装完整 guide 存 session"""
-    with st.spinner("AI 正在生成选题&爆款逻辑建议（约1-3分钟，期间请勿操作页面）· 생성 중..."):
-        try:
-            script = G.call_dashscope(G.build_prompt(c, req))
-        except RuntimeError as e:
-            st.error(str(e))
-            return
-    st.session_state[f"guide_{cid}"] = G.assemble_full_guide(script)
-    st.toast("Guide 生成完成 · 가이드 생성 완료")
-
-
-def _gen_scripts(cid, c):
-    """选品后：AI 结合商品+网红风格，出 3 个爆款脚本框架（只给框架不写全台词）"""
-    with st.spinner("AI 正在根据选品制作脚本框架（约1-3分钟，期间请勿操作页面）· 생성 중..."):
-        try:
-            scr = G.call_dashscope(G.build_script_prompt(c))
-        except RuntimeError as e:
-            st.error(str(e))
-            return
-    st.session_state[f"scripts_{cid}"] = scr
-    st.toast("脚本框架生成完成 · 스크립트 생성 완료")
-
-
 def _edit_info_form(cid, c):
     """编辑基本信息：报价 / 上线月份 / 联系邮箱 / 频道链接 / 群链接 / 交稿截止 / 备注"""
     with st.container(border=True):
@@ -1498,18 +1479,7 @@ def _render_timeline(cid, c):
 
     # ---- STEP 2 가편본 전달 · 初稿交付 ----
     with _tl_node(2, "가편본 전달", "初稿交付", _dt("初稿交付"), states[1]):
-        sh1, sh2, sh3 = st.columns([1, 1, 2])
-        sh1.button("🎬 拍摄中", key="s1", use_container_width=True,
-                   disabled=c["shoot_status"] in ("已完成", "拍摄中"),
-                   on_click=store.mark_shoot, args=(cid, "拍摄中"))
-        sh2.button("✅ 拍摄完成", key="s2", use_container_width=True,
-                   disabled=c["shoot_status"] == "已完成",
-                   on_click=store.mark_shoot, args=(cid, "已完成"))
-        sh3.markdown(f'拍摄状态：{T.badge(c["shoot_status"] or "未开始")}',
-                     unsafe_allow_html=True)
-        if c["shoot_status"] != "已完成":
-            st.caption("拍摄完成后，在此录入未公开视频链接提交审核")
-        elif not c["video_url"] and rs not in ("已通过", "复审通过"):
+        if not c["video_url"] and rs not in ("已通过", "复审通过"):
             u1, u2, u3 = st.columns([2.4, 1, 1])
             url = u1.text_input("未公开视频链接（审核链接）", key="vurl",
                                 placeholder="https://youtu.be/…")
@@ -1517,12 +1487,16 @@ def _render_timeline(cid, c):
                         unsafe_allow_html=True)
             if u2.button("✅ 确认提交", key="sr", type="primary",
                          use_container_width=True) and url.strip():
+                if c["shoot_status"] != "已完成":
+                    store.mark_shoot(cid, "已完成")
                 ok, msg = store.submit_review(cid, url.strip())
                 flash("ok" if ok else "warn",
                       "已推送至审核站，状态：待审核 · " + msg)
                 st.rerun()
 
             def _skip6():
+                if c["shoot_status"] != "已完成":
+                    store.mark_shoot(cid, "已完成")
                 store.skip_review(cid)
                 st.session_state.setdefault("detail_steps", {})[cid] = 7
                 flash("ok", "已跳过审核，现在可以登记已发布视频并闭环")
@@ -1635,7 +1609,7 @@ def _render_timeline(cid, c):
                     f'（自动取上传节点日期） · '
                     f'{"🔒 已闭环" if s5 else "未闭环"}</div>',
                     unsafe_allow_html=True)
-        if v2.button("🎬 视频登记 / 闭环", key=f"vopen_{cid}",
+        if v2.button("🎬 视频登记 / 闭环", key=f"vbtn_{cid}",
                      use_container_width=True,
                      type="secondary" if s5 else "primary"):
             st.session_state[f"vopen_{cid}"] = \
@@ -1919,70 +1893,9 @@ def _render_danger_zone(cid, c, sel, steps):
 
 
 def _prep_tools(cid, c, branches):
-    """前期准备工具（时间轴 STEP 1 用）：生成 Guide & 脚本推荐 / 选品清单 + GMC。
-    默认折叠保证详情页一屏；会话里已有生成内容时自动展开方便看结果。"""
-    _st_a = "✅ 已发送" if branches["guideline"] else "未发送"
+    """前期准备工具（时间轴 STEP 1 用）：选品清单 + GMC 校验。
+    默认折叠保证详情页一屏。"""
     _st_c = "✅ 校验通过" if branches["gmc"] else "待校验"
-    with st.expander(f"📤 发 Guideline · 生成 Guide & 视频脚本推荐 · {_st_a}",
-                     expanded=bool(st.session_state.get(f"guide_{cid}"))
-                     or bool(st.session_state.get(f"scripts_{cid}"))):
-        # ---- 生成 Guide：原版韩文 guide + AI 定制选题&爆款逻辑 ----
-        st.caption("基于原版韩文 가이드，由 AI 为该网红定制「选题 & 爆款逻辑」（选品前不给具体脚本）；"
-                   "选品保存后用下方「视频脚本推荐」出脚本框架；生成后可复制 / 下载 Word 发给网红，"
-                   "再回到时间轴 STEP 1 标记已发送")
-        req = st.text_area("附加要求（选填，「按要求生成」时生效）· 추가 요청 (선택)",
-                           key="guide_req", height=70,
-                           placeholder="例：这次想强推厨房小物，视频控制在30秒内，"
-                                       "重点强调折扣码；网红擅长开箱风格…")
-        g1, g2 = st.columns(2)
-        if g1.button("⚡ 一键生成 Guide", key="gg1", type="primary",
-                     use_container_width=True):
-            _gen_guide(cid, c, "")
-        if g2.button("📝 按要求生成", key="gg2", use_container_width=True):
-            if not req.strip():
-                st.error("请先填写要求，再点「按要求生成」· "
-                         "요구사항을 입력한 후 생성하세요")
-            else:
-                _gen_guide(cid, c, req.strip())
-        guide_md = st.session_state.get(f"guide_{cid}")
-        if guide_md:
-            st.markdown(guide_md)
-            with st.expander("📋 复制全文（点右上角复制按钮）· 전체 복사"):
-                st.code(guide_md, language=None, height=320)
-            st.download_button(
-                "⬇ 下载 Word 版 · Word 다운로드",
-                data=G.md_to_docx(guide_md),
-                file_name=f"YTS_가이드_{c['name']}.docx",
-                mime="application/vnd.openxmlformats-officedocument"
-                     ".wordprocessingml.document",
-                key="gdocx")
-
-        # ---- 视频脚本推荐（选品后解锁）：AI 结合选品出 3 个爆款脚本框架 ----
-        st.markdown(T.sub("视频脚本推荐 · 영상 스크립트 추천"),
-                    unsafe_allow_html=True)
-        has_prods = bool(c.get("product_list"))
-        if has_prods:
-            st.caption("选品已保存，已解锁：AI 结合商品 + 该网红内容风格，出 3 个爆款脚本框架"
-                       "（只给主题角度 / 时间轴结构 / 转化点框架，不写全台词）")
-        else:
-            st.caption("在下方「选品清单」保存商品链接后，这里解锁脚本框架生成"
-                       "（选品前 Guide 只提供选题 & 爆款逻辑）")
-        if st.button("🎬 生成视频脚本推荐", key="sg1", type="primary",
-                     use_container_width=True, disabled=not has_prods):
-            _gen_scripts(cid, c)
-        scr_md = st.session_state.get(f"scripts_{cid}")
-        if scr_md:
-            st.markdown(scr_md)
-            with st.expander("📋 复制全文（点右上角复制按钮）· 전체 복사"):
-                st.code(scr_md, language=None, height=320)
-            st.download_button(
-                "⬇ 下载 Word 版 · Word 다운로드",
-                data=G.md_to_docx(scr_md),
-                file_name=f"YTS_스크립트_{c['name']}.docx",
-                mime="application/vnd.openxmlformats-officedocument"
-                     ".wordprocessingml.document",
-                key="sdocx")
-
     # （合同模块已下线：现由代理商联系网红签署，系统不再管理合同）
     with st.expander(f"🛍 选品 + GMC 校验 · {_st_c}"):
         prods = st.text_area("选品清单（每行一个链接）",
