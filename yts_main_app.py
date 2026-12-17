@@ -1946,39 +1946,69 @@ def _gmc_korean(results):
 @st.dialog("🛍 GMC 挂 tag 校验结果", width="large")
 def _gmc_dialog(cid):
     ts, ids = st.session_state[f"gmc_batch_{cid}"]
-    byid = {r["product_id"]: r for r in _gmc_fetch(ids, ts)}
-    pending = [i for i in ids
-               if (byid.get(i) or {}).get("status", "pending") == "pending"]
     st.caption("校验在你电脑上的本地程序（gmc_verify.py --watch）里借 Safari 的 "
                "GMC 登录态执行；结果写回后本弹窗自动刷新，不用手动刷页面")
-    rows = []
-    for i in ids:
-        s = (byid.get(i) or {}).get("status", "pending")
-        mark = {"pass": "✅ 可挂 tag", "fail": "❌ 无法挂 tag",
-                "unknown": "⚠️ 未识别·请人工复核"}.get(s, "⏳ 校验中")
-        rows.append([f"`{i}`", mark,
-                     esc((byid.get(i) or {}).get("title") or "—")])
-    st.markdown(T.table(["商品 ID", "校验结果", "商品名"], rows),
-                unsafe_allow_html=True)
-    if pending:
-        _waited = (datetime.now() -
-                   datetime.strptime(ts, "%Y-%m-%d %H:%M:%S")).total_seconds()
-        st.info("等待本地校验程序接单… 保持本页打开，出结果会自动弹出")
-        if _waited > 90:
-            st.warning("超过 90 秒仍无结果：请确认本机终端正在跑 "
-                       "`python3 gmc_verify.py --watch`，且 Safari 已登录 GMC")
+    tspot = st.empty()
+    sspot = st.empty()
+
+    def _rows(byid):
+        rows = []
+        for i in ids:
+            s = (byid.get(i) or {}).get("status", "pending")
+            mark = {"pass": "✅ 可挂 tag", "fail": "❌ 无法挂 tag",
+                    "unknown": "⚠️ 未识别·请人工复核"}.get(s, "⏳ 校验中")
+            rows.append([f"`{i}`", mark,
+                         esc((byid.get(i) or {}).get("title") or "—")])
+        return rows
+
+    # 就地更新：等待期间不 rerun（整页重绘会一闪一闪），只有状态真变化或
+    # 提示文案变化时才重画对应占位符
+    sig0 = None
+    msg0 = None
+    byid = {}
+    pending = list(ids)
+    deadline = time.time() + 150
+    while True:
+        byid = {r["product_id"]: r for r in _gmc_fetch(ids, ts)}
+        pending = [i for i in ids
+                   if (byid.get(i) or {}).get("status", "pending") == "pending"]
+        sig = tuple((i, (byid.get(i) or {}).get("status", "pending"))
+                    for i in ids)
+        if sig != sig0:
+            sig0 = sig
+            with tspot.container():
+                st.markdown(T.table(["商品 ID", "校验结果", "商品名"],
+                                    _rows(byid)), unsafe_allow_html=True)
+        if not pending:
+            sspot.empty()
+            break
+        if time.time() > deadline:
+            with sspot.container():
+                st.warning("超过 150 秒仍无结果：请确认本机终端正在跑 "
+                           "`python3 gmc_verify.py --watch`，且 Safari 已登录 GMC")
+            break
+        msg = ("⏳ 校验中，还剩 %d 个… 结果出来会自动落到上表，无需任何操作"
+               % len(pending))
+        if msg != msg0:
+            msg0 = msg
+            with sspot.container():
+                st.info(msg)
         time.sleep(2)
-        st.rerun()
-    results = [(i, (byid.get(i) or {}).get("status", "unknown"),
-                (byid.get(i) or {}).get("title", "")) for i in ids]
-    st.markdown(T.sub("韩语话术（可直接发给网红）"), unsafe_allow_html=True)
-    with st.expander("📋 查看 / 复制话术", expanded=True):
-        st.code(_gmc_korean(results), language=None)
-    st.download_button("⬇ 下载话术 .txt",
-                       _gmc_korean(results).encode("utf-8"),
-                       file_name="gmc_결과_%s.txt" % ts.replace("-", "").replace(
-                           " ", "_").replace(":", ""),
-                       key=f"gmc_dl_{cid}")
+    if pending:
+        if st.button("🔄 再查一次", key=f"gmc_re_{cid}",
+                     use_container_width=True):
+            st.rerun()
+    else:
+        results = [(i, (byid.get(i) or {}).get("status", "unknown"),
+                    (byid.get(i) or {}).get("title", "")) for i in ids]
+        st.markdown(T.sub("韩语话术（可直接发给网红）"), unsafe_allow_html=True)
+        with st.expander("📋 查看 / 复制话术", expanded=True):
+            st.code(_gmc_korean(results), language=None)
+        st.download_button("⬇ 下载话术 .txt",
+                           _gmc_korean(results).encode("utf-8"),
+                           file_name="gmc_결과_%s.txt" % ts.replace(
+                               "-", "").replace(" ", "_").replace(":", ""),
+                           key=f"gmc_dl_{cid}")
     if st.button("关闭", key=f"gmc_close_{cid}", use_container_width=True):
         st.session_state.pop(f"gmc_open_{cid}", None)
         st.rerun()
